@@ -42,7 +42,8 @@ MIT. See [LICENSE](LICENSE).
 ## Use
 
 - On first launch, choose a folder or drop one on the window. To change it later, open **Settings** (⌘,).
-- SVGs from all subfolders are grouped by folder. The sidebar switches between all SVGs and the top-level subfolders. ⌘-click or ⇧-click to select several folders, and choose All SVGs to clear them. Search covers only the folders you select. The toolbar switches between grid and list views.
+- SVGs from all subfolders are grouped by folder. The sidebar switches between all SVGs and the top-level subfolders. ⌘-click or ⇧-click to select several folders, and choose All SVGs to clear them. Search covers only the folders you select.
+- The toolbar provides buttons for switching between grid and list views.
 - Search matches file names first and then tags. Each result shows its path relative to the base folder.
 - Right-click any SVG to copy it **for web** (starting at the `<svg>` tag), **as file contents**, **optimized**, or **as a sprite**. If the SVG is part of the selection, the menu acts on the whole selection.
 - ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
@@ -57,7 +58,7 @@ MIT. See [LICENSE](LICENSE).
 ## Menus
 
 | Menu | Item | Shortcut |
-|------|------|----------|
+| ------ | ------ | ---------- |
 | File | Open Folder… | ⌘O |
 | File | Get Info | ⌘I |
 | Edit | Copy: web-ready SVG code, starting at the `<svg>` tag with anything before it left out. Several SVGs are joined by line breaks. | ⌘C |
