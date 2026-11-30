@@ -1,0 +1,258 @@
+# SVG Browser
+
+A native macOS app for browsing, searching and copying SVGs from a folder tree. The README covers what users see. This file records the design decisions and the problems already solved, so they are not reopened by accident.
+
+## Build, run, test
+
+```sh
+swift build                 # debug build
+swift test                  # Swift Testing unit tests (Tests/SVGBrowserTests)
+./build-app.sh              # release build → "build/SVG Browser.app" (ad-hoc signed)
+open "build/SVG Browser.app"
+```
+
+- SwiftPM only. There is no Xcode project, and you can open `Package.swift` in Xcode.
+- `build-app.sh` writes `Info.plist` by hand. The bundle ID is `io.github.kswedberg.svgbrowser`.
+  - It was `local.svgbrowser` before the GitHub repo. Changing it again would reset everyone's settings.
+- The version comes from the latest `vX.Y.Z` tag (0.0.0 before the first release, or `VERSION=`). The build number is the commit count.
+- Swift 6 language mode, no third-party dependencies.
+- macOS 26 minimum. It is needed for the `DropSession` form of `dropDestination`, and it also covers `toolbarBackgroundVisibility` (macOS 15).
+  - `Package.swift` writes the version as `.macOS("26.0")`, because `.v26` needs swift-tools-version 6.2.
+  - `LSMinimumSystemVersion` in `build-app.sh` must match. Use Apple frameworks: SwiftUI, AppKit, NaturalLanguage, and Foundation's `XMLDocument`.
+- The app is not sandboxed. The base folder is stored as a plain path, with no security-scoped bookmark.
+
+## Releases
+
+- Unsigned for now. There is no Apple Developer ID, so the app is only ad-hoc signed.
+  - Users clear the quarantine flag once ("Open Anyway", or `xattr`). The README and the release notes say how.
+  - Signing and notarizing would need a $99/year Apple Developer membership. The Mac App Store would also need sandboxing, which is a folder-access rework.
+- `release.sh` publishes the version tag on HEAD.
+  - It runs only with a clean tree and a pushed tag.
+  - It runs `swift test` and `build-app.sh`, zips with `ditto -c -k --keepParent`, then runs `gh release create`.
+  - Release notes are install instructions plus notes GitHub generates from merged pull requests.
+- CI (`.github/workflows/test.yml`) runs `swift test` and `build-app.sh` on pushes to `main` and on pull requests.
+  - It runs on `macos-26`, because the app needs the macOS 26 SDK.
+  - It fetches full history, so the version can be read from tags.
+- MIT license.
+
+## Source layout
+
+| File | Owns |
+|------|------|
+| `SVGFile.swift` | `SVGFile` model, `SVGScanner` (scan, tag file I/O, sections, top-level folders), `SVGSearch` |
+| `Tagger.swift` | Tag generation (words, lemmas, synonym table, word embedding) |
+| `SVGTransform.swift` | `SVGOptimizer` and `SVGSprite` (XML-based) |
+| `Library.swift` | `@MainActor @Observable` store: base folder, loading, copy-to-pasteboard |
+| `Views.swift` | App, menu commands, sidebar, grid, list, settings, thumbnails |
+| `GridNavigation.swift` | Arrow-key movement in the sectioned grid (pure, unit-tested) |
+| `DetailWindows.swift` | Preview window (`PreviewModel`, `PreviewWindow`) and Get Info windows (`InfoView`, `SVGInfo`) |
+| `HelpView.swift` | The Help window (Help › SVG Browser Help, ⌘?) |
+| `Icon/AppIcon.svg` | App icon source (1024×1024) |
+| `Icon/render-icon.swift` | Renders the SVG to an `.iconset`, which `build-app.sh` turns into `AppIcon.icns` |
+
+Keep pure logic in the first three files with no SwiftUI, so it stays unit-testable. Scanning runs in `Task.detached`, and results are published on the main actor. A newer reload cancels an older one.
+
+## Persisted state
+
+- UserDefaults keys:
+  - `baseFolder`: a path.
+  - `viewMode`: `grid` or `list`.
+  - `scopes`: the selected sidebar folders as an array. `[""]` means All SVGs. The older single-folder `scope` key is read only when `scopes` is missing.
+  - `gridPreviewSize` and `listPreviewSize`: the slider values, in points.
+  - `showStatusBar`: whether the status bar is shown.
+- `svg-tags.json` lives in the base folder:
+  - One line per SVG: `"relative/path.svg": ["tag", …]`. This keeps the file easy to read, hand-edit and diff.
+  - Later scans generate tags only for SVGs missing from the file.
+  - Entries for SVGs that were not found are kept. A renamed folder, or an iCloud file that is not downloaded, must not erase hand edits. A test covers this.
+  - "Regenerate All Tags" (Settings) rebuilds the file from the SVGs that exist and discards edits.
+  - If the file cannot be decoded, the app reports it and never overwrites it, because it may hold hand-edited tags.
+
+## Decisions
+
+### Tagging
+- Sources: the words in the file name, the `<title>` and the folder path. Name words are expanded with:
+  - their lemma (NLTagger)
+  - a curated icon-synonym table (gear → settings, trash → delete)
+  - `NLEmbedding` neighbors with cosine distance < 0.8, at most 3
+- Why the curated table: the embedding misses UI meanings, such as plus → add and magnifier → search. The 0.8 cutoff was tuned on real icon names. Some noise is accepted (dog → cat), because tag matches rank below name matches.
+- Per-file LLM tagging was rejected. It would be far too slow for thousands of files.
+
+### Search
+- Every query word must be a substring of the name or a prefix of a tag.
+- Rank order: exact name, then name prefix, then name contains the query, then all words in the name, then tag-only match.
+- Search is limited to the selected sidebar folder.
+- Results are one flat section. Each result shows its relative path.
+
+### Parsing untrusted SVGs
+- Icon packs are untrusted input. Always parse with `parseSVG`, which sets `.nodeLoadExternalEntitiesNever`.
+  - With the default `XMLDocument` options, `<!ENTITY x SYSTEM "file:///…">` pasted local files into Copy Optimized and Copy as Sprite output.
+  - The defaults also fetched URLs.
+  - A test covers this.
+
+### Optimizer
+- It is a conservative subset of SVGO:
+  - drop comments, processing instructions, `<metadata>`, and editor-namespace elements and attributes
+  - drop unreferenced IDs, empty `g`/`defs`, and whitespace-only text
+  - remove the root `version`/`x=0`/`y=0`
+  - round numeric attributes to 3 decimals
+- Unparsable input is returned unchanged.
+- Number rounding must not break path arc flags:
+  - A number directly after a digit or `.` is never touched, because `01.665` is flags `0`, `1` and then `1.665`.
+  - When rounding drops the decimal point, a space is added before a following `.5`.
+  - `-0` is kept.
+  - Tests cover these cases.
+- Verified to render the same as the original on 8,550 real icons (pixel comparison). Re-run a similar check after changing optimizer rules.
+
+### Sprite
+- One `<symbol>` per SVG. The ID comes from a slug of the file name; duplicates get `-2`, `-3`, and so on.
+- Root presentation attributes (`fill`, `stroke`, …) move to the symbol.
+- Internal IDs are prefixed with the symbol ID, and `url(#…)`/`href="#…"` references are rewritten.
+- The sprite is hidden with `position:absolute;width:0;height:0`, not `display:none`, because `display:none` breaks gradients and masks.
+- The sprite is built from optimized SVGs.
+
+### Copy and selection
+- Copy formats come from `Library.CodeFormat`. Several SVGs are joined by newlines.
+  - ⌘C copies `.web`: the code starts at the `<svg` tag (`SVGText.fromRoot`), so it can be pasted into HTML. The context menu calls it "Copy for Web". The Edit menu keeps the standard "Copy" title, because that same item copies text in the search field.
+  - ⌥⌘C copies `.fileContents`: each file exactly as it is.
+  - ⌃⌘C copies `.optimized`. It moved from ⌥⌘C, which now copies file contents.
+  - ⇧⌘C copies a sprite.
+- The context menu acts on the whole selection when the clicked item is selected, like Finder.
+- The selection is deliberately kept across folder and search changes, so a sprite can collect icons from several places. After a reload, it drops files that no longer exist. The status bar makes this visible: "3 of 240 selected (5 in total)" when part of the selection is not shown.
+- The menu item is named "Deselect All" (⇧⌘A), the standard Mac term.
+- Dragging SVGs out gives one plain-text item with the same `.web` code as ⌘C (`Library.dragItem`), so editors and IDEs insert the code. A file URL was not added, because some editors would open the file instead of inserting its code.
+  - `SVGText.fromRoot` drops XML declarations, comments and DOCTYPEs before the root `<svg` tag. Checked on all 8,550 test icons: 2,414 lose a prolog, and all still render.
+  - Grid cells use `.onDrag`.
+  - List rows use `.itemProvider`, because `.onDrag` on a row stops clicks from selecting it.
+  - A table drag asks every selected row for an item. Only the first selected row returns the combined code, and the others return nil. Otherwise the drop receives the selection once per row.
+
+### Menus
+- `BrowserCommands` owns all shortcuts. Toolbar buttons have none, to avoid duplicate key equivalents.
+- Menu items reach the selection through `@FocusedBinding(\.selection)`, set with `.focusedSceneValue(\.selection, $selection)`.
+  - Never put closures (or structs holding closures) in focused or environment values. Closures never compare equal, so every reader, here the whole menu bar, re-evaluates on each update. This is Apple's SwiftUI guidance.
+- View › as Grid / as List is an inline `Picker` bound to `viewMode`, not toggles with closure bindings. It sits after the sidebar item, because an inline picker adds its own separators and would otherwise start the menu with one.
+- Shortcuts: ⌘1/⌘2 for grid/list, ⌘R for Reload, ⌘O for File › Open Folder….
+- Reload is disabled while a scan runs. A second scan could read the tag file before the first one rewrites it, and then show stale tags. `SidebarCommands()` adds the sidebar toggle.
+- Edit › Copy and Select All are the standard responder-chain items. This keeps ⌘C/⌘A working in the search field.
+- Help › SVG Browser Help (⌘?) opens a SwiftUI `Window` scene with `HelpView`, which replaces the default "Help isn't available" item. An Apple Help Book (a separate bundle that needs a search index and registration) was avoided as too much setup.
+- When a menu item, shortcut or user-facing behavior changes, update `HelpView` (prose and the shortcut list) and the README menu table too.
+
+### Preview and Get Info windows
+- **Preview:** double-click opens a single `Window("Preview")`, like Quick Look. Opening another SVG reuses the window.
+  - `PreviewModel` is shared through the environment. It snapshots the shown SVGs in display order when the preview opens; ← → ↑ ↓ step through them and wrap around.
+  - The window reuses `EditCommandResponder`: Copy, the arrow keys, and Esc (`cancel`) to close. It also publishes `PreviewModel.selection` (a one-item set) as the focused `selection`. So ⌥⌘C, ⌃⌘C, ⇧⌘C and ⌘I act on the SVG shown.
+  - ⌘W and the close button come with the window.
+  - It draws the SVG at 1,024 pt (`SVGImageCache` `points:`), so it stays sharp.
+- **Double-click detection:**
+  - In the grid, `click` checks `NSApp.currentEvent?.clickCount == 2`. A separate count-2 tap gesture would delay single clicks.
+  - The list uses `.contextMenu(forSelectionType:primaryAction:)`. The table's own menu targets the clicked row, or the selection when that row is in it, and `primaryAction` handles double-click and Return.
+- **Get Info (⌘I):** File menu and context menu. It opens a `WindowGroup(for: SVGFile.ID.self)` window per SVG, so asking again for the same SVG brings its window forward.
+  - It opens at most 10 windows, so Select All then ⌘I can't open thousands.
+  - File facts are read in `.task(id: file.modified)`, not during `body`.
+- In list view, the tags line is `.caption` and `.tertiary`, quieter than the name.
+
+### Keyboard focus
+- The grid or list gets initial focus, like Finder's file view. Secondary controls such as the slider, search field and sidebar are reached with Tab or a click.
+  - Without this, when system keyboard navigation is on, macOS gave the first focusable control, the status-bar slider, focus at launch.
+- `focusedMode` records which view mode's content last took focus. Content takes focus when `focusedMode != mode`, which is true at launch and after ⌘1/⌘2.
+  - Folder changes do not take focus, so arrowing through the sidebar keeps working.
+  - An `onChange(of: mode)` flag was too late: the new view is created before `onChange` runs.
+- The list uses `@FocusState`. The grid's `ResponderView` makes itself first responder from `viewDidMoveToWindow`, one run-loop turn later.
+- `ResponderView` handles Tab and ⇧Tab itself (`selectNextKeyView` / `selectPreviousKeyView`), because its `keyDown` would otherwise swallow them.
+- Verified Tab loop: sidebar → toolbar controls → search → grid → slider → sidebar.
+
+### View structure and performance
+- The sidebar is its own `SidebarView`, so selection changes don't rebuild it.
+- `ContentView` caches the folder sections and search results in `@State`. They are refreshed with `onChange` of the query, the active folder, and `Library.revision` (bumped after each load). A selection click no longer re-runs the search over every file.
+- Counts use `countLabel` ("1 SVG", "8,550 SVGs", "1 result"). The UI is English only, with no String Catalog.
+- A problem with the tag file shows as a banner above the content, with an Open Settings button.
+  - Do not put `.fixedSize(horizontal: false, vertical: true)` on text in that banner. The text's ideal height at a narrow width became the window's minimum height, and the whole layout broke.
+
+### Sidebar
+- It shows All SVGs plus the top-level subfolders with counts. Nested folders appear as sections in the content area.
+- Use plain `String` tags on sidebar rows (`.tag("")`, `.tag(folder.name)`). A `String?` tag can be selected from code but not by clicking. That is why All SVGs once could not be clicked.
+- It uses multiple selection (`Set<String>`): ⌘-click and ⇧-click come from the table itself.
+- All SVGs (`""`) and folders exclude each other. `.onChange(of: scopes)` keeps whichever was just picked:
+  - All SVGs plus folders, where All was already selected, becomes just the folders.
+  - All SVGs plus folders, where All was just added, becomes `[""]`.
+  - An empty selection becomes `[""]`.
+- `scopes` is saved in `.onChange(of: scopes)`, not in the binding's setter.
+- `activeFolders` is the saved folders that still exist; empty means all SVGs. Search and sections filter by each file's top-level folder.
+- The title shows one folder's name, or a list ("boxicons, feather, and tabler").
+- The list and grid have `.id(activeFolders)`, so changing folders starts at the top.
+
+### Grid
+- Each section has its own `LazyVGrid` inside a `LazyVStack` with pinned headers. This lets the headers span the full width, flush against the sidebar. Do not go back to one grid with outer padding.
+- Click selects, ⌘-click toggles, and ⇧-click adds the range from the anchor (the last plain-clicked or ⌘-clicked SVG).
+- Arrow keys move the selection (`GridNavigation`): left and right by one SVG, up and down by one row, crossing into the next or previous folder section.
+  - The column count is worked out from the measured grid width, using the same cell width, spacing and inset as the `LazyVGrid`.
+  - The selected SVG is scrolled into view.
+- Read modifier keys from `NSApp.currentEvent?.modifierFlags`, not `NSEvent.modifierFlags`. That gives the keys pressed during that click, and it also works with test events.
+- `EditCommandResponder` is a hidden `NSView` behind the grid. A click makes it first responder, so Edit › Copy, Select All and the arrow keys reach the grid.
+  - Why: SwiftUI `.focusable()` (even `interactions: .edit`) and `@FocusState` did not take focus on click.
+
+### List
+- The list uses native `List(selection:)` and `.onCopyCommand`.
+- Section headers have `.selectionDisabled()`. Without it, Select All also selects the header rows, which are tagged with the folder ID.
+
+### Toolbar and layout
+- `.toolbarBackground(.hidden, for: .windowToolbar)` keeps the sidebar edge as one straight line. With the default background, the toolbar region starts 2–3 pt left of the split-view divider.
+- Because the background is hidden, the content has `.clipped()`, so scrolled icons don't appear under the toolbar. The Help window's scroll view is clipped for the same reason, so text doesn't scroll under its title bar.
+
+### App icon
+- The icon is an SVG, rendered with macOS's own SVG renderer (the one the app uses for previews), then packed with `iconutil`.
+- `build-app.sh` re-renders it only when the SVG or the script is newer than `build/AppIcon.icns`.
+- The renderer supports gradients, opacity, transforms and even-odd fills, but no filters. Shadows are made from stacked translucent shapes, not blur.
+- The design follows the macOS icon grid: an 824 pt rounded square inside the 1024 pt canvas.
+- The style is Japanese minimalist: one off-white (#FFF7EC) ensō, a Zen brush circle, on a persimmon-orange gradient (#F48A4A to #E4612D), with lots of empty space. It replaced an earlier "techie" design: a violet grid with a pen-tool curve.
+- An eye sits in the center of the ensō, for viewing and browsing. It is an off-white almond whose upper lid arches more than the lower one.
+  - The pupil is a circle filled with the background gradient. The gradient uses `userSpaceOnUse`, so the pupil matches the background exactly and looks like a hole.
+  - The stroke is a single filled path made of points along a circle. It lands heavily at the lower left with a rounded start, swells, then thins into a dry tail. It leaves a small gap.
+  - It still reads at 32 pt.
+  - To change the shape, regenerate the points; for colors, edit the SVG directly.
+- It is a classic `.icns`, not a layered Icon Composer `.icon`. That format needs Xcode's asset compiler, which this SwiftPM build does not use.
+
+### Status bar
+- It works like Finder's status bar: a thin bar at the bottom of the content, with the count centered and the size slider at the right end.
+- View › Hide Status Bar (⌘/) toggles it, and the choice is saved in `showStatusBar`. The window has no subtitle.
+- The text comes from `StatusBar.text`, which is unit-tested: "240 SVGs", "3 of 240 selected", or "… (5 in total)".
+  - "Of" counts the SVGs shown: the selected folders, or the search results.
+  - `visibleIDs` is cached next to `sections`, so a selection click does not rebuild it.
+
+### Preview size
+- The slider is at the right end of the Finder-style `StatusBar`, not in the toolbar. The grid and the list each keep their own size (`PreviewSize`): 32–128 pt (default 48) in the grid, 16–64 pt (default 28) in the list.
+- Grid cell width is `max(80, tile + 40)`, where the tile is the preview plus its padding (`SVGThumbnail.tileSize`). Small previews therefore fit more columns: 7 at 32 pt and 3 at 128 pt, in a 900 pt window.
+- Arrow-key column math uses the same cell width.
+- The 128 pt maximum matches the size the image cache renders at, so previews never scale up.
+
+### Thumbnails
+- `NSImage` renders SVG natively. Images are cached in an `NSCache`.
+  - The cache key and `SVGThumbnail`'s input include the file's modification date, so a file edited on disk redraws after Reload.
+  - Clearing the cache alone would not be enough: SwiftUI never redraws a view whose inputs are unchanged.
+- Each image is resized to 128 pt on its longest side, so SwiftUI scales down instead of up and the preview stays sharp.
+- Previews sit on white tiles so black and `currentColor` icons stay visible in Dark Mode.
+
+## Verifying UI changes
+
+- Since the macOS 26 minimum, the app uses the new Liquid Glass design. `cacheDisplay` snapshots draw the glass sidebar as empty, even though its rows are there and can be clicked.
+- `screencapture` has no permission here. To inspect the UI, add a temporary hook file:
+  - It calls `cacheDisplay` on the window's frame view to save a PNG.
+  - It can post `NSEvent` mouse and key events with `NSApp.postEvent` and log the window title to a file.
+  - Wire it with `.onAppear`, and delete it afterward.
+- Run tests against a copy of the app bundle with a different `CFBundleIdentifier` (for example `io.github.kswedberg.svgbrowser.test`), launched with `open -n --env …`. Never write to the real app's defaults or relaunch the user's copy, because the user may have it open.
+- Test drops by calling the drop handlers directly on the view that registered for drags, with a fake `NSDraggingInfo`. A drag started from test events never finishes, because the system drag session follows the real pointer.
+- Test events with Shift do not reliably trigger menu shortcuts. Test those menu items through `NSMenu.performActionForItem` instead.
+- Use a fresh `mktemp -d` folder for test copies and logs, and give every test run a self-quit timeout so `open -W` never hangs.
+- Test with a large real icon folder; the author's has about 8,550 SVGs in 33 folders. Use a copy, because scanning writes `svg-tags.json` into the folder.
+
+## Known gaps
+
+- The app does not watch the folder for changes (use Reload).
+- Sprites do not rewrite `#id` selectors inside `<style>`. The optimizer keeps all IDs when a `<style>` exists.
+- In list view, the console logs "Application performed a reentrant operation in its NSTableView delegate". It also appears without this app's list changes, and probably comes from SwiftUI's `List`. Apple says this warning will become an assert, which would crash the app.
+- The blur behind the pinned section headers was not visually verified.
+
+## Conventions
+
+- Make the smallest complete change and add no dependencies.
+- Mark known limits with `// shortcut: <limit>` comments.
+- Use American English in code, comments and docs.

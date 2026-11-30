@@ -1,0 +1,17 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # The app needs the macOS 26 SDK (Xcode 26 or later).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # tags and history, for the version build-app.sh reads
+      - run: swift test
+      - run: ./build-app.sh

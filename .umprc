@@ -1,0 +1,5 @@
+{
+  "files": ["version.json"],
+  "release": true,
+  "tagPrefix": "v"
+}

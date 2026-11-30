@@ -1,0 +1,187 @@
+import Foundation
+import Testing
+
+@testable import SVGBrowser
+
+@Test func splitsNamesIntoWords() {
+    #expect(Tagger.words(in: "arrowLeft_24px-Bold") == ["arrow", "left", "px", "bold"])
+    #expect(Tagger.words(in: "accept-199") == ["accept"])
+}
+
+@Test func tagsIncludeSynonymsAndFolders() {
+    var tagger = Tagger()
+    let tags = tagger.tags(name: "trash-can", title: nil, folder: "remix/System")
+    #expect(tags.starts(with: ["trash"]))
+    #expect(tags.contains("delete") && tags.contains("remix") && tags.contains("system"))
+    #expect(!tags.contains("svg") && !tags.contains("px"))
+}
+
+@Test func searchRanksNameMatchesBeforeTagMatches() {
+    let base = URL(fileURLWithPath: "/icons")
+    let files = [
+        SVGFile(url: base.appending(path: "a/trash.svg"), relativePath: "a/trash.svg", tags: ["trash", "delete"]),
+        SVGFile(url: base.appending(path: "b/delete-row.svg"), relativePath: "b/delete-row.svg", tags: ["delete", "row"]),
+        SVGFile(url: base.appending(path: "b/delete.svg"), relativePath: "b/delete.svg", tags: ["delete"]),
+        SVGFile(url: base.appending(path: "c/home.svg"), relativePath: "c/home.svg", tags: ["home"]),
+    ]
+    #expect(SVGSearch.search(files, query: " Delete ").map(\.name) == ["delete", "delete-row", "trash"])
+    #expect(SVGSearch.search(files, query: "del row").map(\.name) == ["delete-row"])
+    #expect(SVGSearch.search(files, query: "").count == 4)
+}
+
+@Test func roundsNumbersWithoutBreakingArcFlags() {
+    #expect(SVGOptimizer.roundNumbers(in: "M0.12345 10-0.5000\n  L1.9999.5") == "M.123 10-.5 L2 .5")
+    // "0 01.665" is flags 0 and 1 followed by 1.665; must stay intact.
+    #expect(SVGOptimizer.roundNumbers(in: "a12.083 12.083 0 01.665 6.479") == "a12.083 12.083 0 01.665 6.479")
+    #expect(SVGOptimizer.compact(-0.0001) == "-0")
+}
+
+@Test func optimizerRemovesCruftAndKeepsReferencedIDs() {
+    let svg = """
+        <?xml version="1.0"?>
+        <!-- Generator: Illustrator -->
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+             xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" id="Layer_1" x="0px" y="0px" viewBox="0 0 24 24">
+          <metadata>junk</metadata>
+          <defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs>
+          <g></g>
+          <path inkscape:label="x" id="unused" fill="url(#g)" d="M1.23456 2L3 4"/>
+        </svg>
+        """
+    #expect(SVGOptimizer.optimize(svg) == #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><path fill="url(#g)" d="M1.235 2L3 4"/></svg>"#)
+    #expect(SVGOptimizer.optimize("not svg") == "not svg")
+}
+
+@Test func spriteMovesRootAttributesAndPrefixesInternalIDs() {
+    let a = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 1"/></svg>"#
+    let b = #"<svg xmlns="http://www.w3.org/2000/svg" width="16px" height="16"><defs><clipPath id="a"><rect width="4" height="4"/></clipPath></defs><path clip-path="url(#a)" d="M2 2"/></svg>"#
+    let sprite = SVGSprite.build([("Home", a), ("home", b), ("bad", "<nope")])
+    #expect(sprite.contains(#"<symbol id="home" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 1"/></symbol>"#))
+    #expect(sprite.contains(#"<symbol id="home-2" viewBox="0 0 16 16"><defs><clipPath id="home-2-a">"#))
+    #expect(sprite.contains(#"clip-path="url(#home-2-a)""#))
+    #expect(sprite.contains("<!-- skipped bad: not valid XML -->"))
+}
+
+@Test func countsTopLevelFoldersIncludingNestedOnes() {
+    let base = URL(fileURLWithPath: "/icons")
+    let files = ["root.svg", "remix/Design/a.svg", "remix/Map/b.svg", "feather/c.svg"].map {
+        SVGFile(url: base.appending(path: $0), relativePath: $0)
+    }
+    let folders = SVGScanner.topFolders(files)
+    #expect(folders.map(\.name) == ["feather", "remix"])
+    #expect(folders.map(\.count) == [1, 2])
+}
+
+@Test func arrowKeysMoveThroughSectionedGrid() {
+    // Two sections, 3 columns: [0 1 2 / 3 4] and [0 1 2 / 3 4 5 / 6].
+    let counts = [5, 7]
+    func move(_ d: MoveDirection, _ s: Int, _ i: Int) -> [Int] {
+        let p = GridNavigation.move(d, from: (s, i), counts: counts, columns: 3)
+        return [p.section, p.index]
+    }
+    #expect(move(.right, 0, 1) == [0, 2])
+    #expect(move(.right, 0, 4) == [1, 0])     // end of section → next section
+    #expect(move(.left, 1, 0) == [0, 4])      // start of section → previous section
+    #expect(move(.down, 0, 1) == [0, 4])
+    #expect(move(.down, 0, 2) == [0, 4])      // shorter row below → last SVG
+    #expect(move(.down, 0, 4) == [1, 1])      // last row → same column of next section
+    #expect(move(.up, 1, 2) == [0, 4])        // column 2 is missing in the last row above → its last SVG
+    #expect(move(.up, 1, 0) == [0, 3])
+    #expect(move(.up, 1, 6) == [1, 3])
+    #expect(move(.down, 1, 6) == [1, 6])      // last SVG stays put
+    #expect(move(.left, 0, 0) == [0, 0])
+}
+
+@Test func fromRootDropsPrologBeforeSVGTag() {
+    let svg = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <!-- Generator: Adobe Illustrator, SVG Export Plug-In -->
+        <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+        <svg xmlns="http://www.w3.org/2000/svg"><path d="M1 1"/></svg>
+        """
+    #expect(SVGText.fromRoot(svg) == #"<svg xmlns="http://www.w3.org/2000/svg"><path d="M1 1"/></svg>"#)
+    #expect(SVGText.fromRoot("<svg>x</svg>") == "<svg>x</svg>")
+    #expect(SVGText.fromRoot("<svgfoo/>") == "<svgfoo/>")  // not an <svg> tag: unchanged
+}
+
+@Test func statusBarTextLikeFinder() {
+    #expect(StatusBar.text(shown: 1, selectedShown: 0, selectedTotal: 0) == "1 SVG")
+    #expect(StatusBar.text(shown: 8550, selectedShown: 0, selectedTotal: 0) == "8,550 SVGs")
+    #expect(StatusBar.text(shown: 240, selectedShown: 3, selectedTotal: 3) == "3 of 240 selected")
+    #expect(StatusBar.text(shown: 240, selectedShown: 3, selectedTotal: 5) == "3 of 240 selected (5 in total)")
+}
+
+@Test func externalEntitiesAreNeverResolved() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let secret = dir.appending(path: "secret.txt")
+    try "SECRET-42".write(to: secret, atomically: true, encoding: .utf8)
+    let svg = """
+        <?xml version="1.0"?>
+        <!DOCTYPE svg [<!ENTITY leak SYSTEM "\(secret.absoluteString)">]>
+        <svg xmlns="http://www.w3.org/2000/svg"><title>&leak;</title><path d="M1 1"/></svg>
+        """
+    #expect(!SVGOptimizer.optimize(svg).contains("SECRET-42"))
+    #expect(!SVGSprite.build([("leak", svg)]).contains("SECRET-42"))
+}
+
+@Test func tagFileKeepsHandEditsAndIsNeverOverwrittenWhenUnreadable() throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    try fm.createDirectory(at: base.appending(path: "sub"), withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    let svg = #"<svg xmlns="http://www.w3.org/2000/svg"/>"#
+    try svg.write(to: base.appending(path: "arrow.svg"), atomically: true, encoding: .utf8)
+    try svg.write(to: base.appending(path: "sub/bell.svg"), atomically: true, encoding: .utf8)
+    let tagFile = base.appending(path: SVGScanner.tagFileName)
+
+    // First scan writes tags for both files.
+    let first = SVGScanner.load(base: base, regenerateTags: false)
+    #expect(first.tagFileError == nil)
+    #expect(first.files.allSatisfy { $0.modified != nil })  // previews redraw when this changes
+    let written = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: tagFile))
+    #expect(Set(written.keys) == ["arrow.svg", "sub/bell.svg"])
+
+    // A hand edit survives, and so does the entry of a file that is missing (renamed, not downloaded).
+    try JSONEncoder().encode(["arrow.svg": ["custom"], "sub/bell.svg": ["kept"]]).write(to: tagFile)
+    try fm.removeItem(at: base.appending(path: "sub/bell.svg"))
+    let second = SVGScanner.load(base: base, regenerateTags: false)
+    #expect(second.files.map(\.tags) == [["custom"]])
+    let afterMissing = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: tagFile))
+    #expect(afterMissing == ["arrow.svg": ["custom"], "sub/bell.svg": ["kept"]])
+
+    // An unreadable tag file is reported and left exactly as it was.
+    try "{ broken".write(to: tagFile, atomically: true, encoding: .utf8)
+    let third = SVGScanner.load(base: base, regenerateTags: false)
+    #expect(third.tagFileError != nil)
+    #expect(try String(contentsOf: tagFile, encoding: .utf8) == "{ broken")
+    #expect(third.files.first?.tags.isEmpty == false)  // tags still generated for this session
+
+    // Regenerate rebuilds the file from the files that exist.
+    _ = SVGScanner.load(base: base, regenerateTags: true)
+    let rebuilt = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: tagFile))
+    #expect(Set(rebuilt.keys) == ["arrow.svg"])
+}
+
+@MainActor @Test func previewStepsThroughShownSVGsAndWraps() {
+    let base = URL(fileURLWithPath: "/icons")
+    func section(_ id: String, _ names: [String]) -> FolderSection {
+        FolderSection(id: id, title: id, files: names.map { SVGFile(url: base.appending(path: "\(id)/\($0)"), relativePath: "\(id)/\($0)") })
+    }
+    let preview = PreviewModel()
+    preview.show("b/y.svg", in: [section("a", ["x.svg"]), section("b", ["y.svg", "z.svg"])])
+    #expect(preview.currentID == "b/y.svg" && preview.selection == ["b/y.svg"])
+    preview.step(1)
+    #expect(preview.currentID == "b/z.svg")
+    preview.step(1)
+    #expect(preview.currentID == "a/x.svg")   // wraps past the end
+    preview.step(-1)
+    #expect(preview.currentID == "b/z.svg")   // and back past the start
+}
+
+@Test func dimensionsComeFromSizeOrViewBox() {
+    #expect(SVGText.dimensions(#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>"#) == "24 × 24")
+    #expect(SVGText.dimensions(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256"/>"#) == "512 × 256")
+    #expect(SVGText.dimensions(#"<svg xmlns="http://www.w3.org/2000/svg"/>"#) == nil)
+}

@@ -1,0 +1,8 @@
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+# build-app.sh output: the app, its icon and release zips
+build/
+# macOS and personal tool settings
+.DS_Store
+.claude/settings.local.json
