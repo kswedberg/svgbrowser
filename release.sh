@@ -7,6 +7,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh" >&2; exit 1; }
+# gh prefers a GITHUB_TOKEN or GH_TOKEN from the environment over its own login. When there is a login,
+# use it: a token exported for other tools may not be valid here. (In CI there is no login, so the
+# environment token is used.) Checked first, so a bad login fails before the tests and build.
+if env -u GITHUB_TOKEN -u GH_TOKEN gh auth status >/dev/null 2>&1; then
+    gh() { env -u GITHUB_TOKEN -u GH_TOKEN gh "$@"; }
+fi
+gh auth status >/dev/null 2>&1 || { echo "Log in to GitHub first: gh auth login" >&2; exit 1; }
 [[ -z $(git status --porcelain) ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
 tag=$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null) \
     || { echo "Tag this commit first, e.g. git tag v1.0.0" >&2; exit 1; }

@@ -30,6 +30,8 @@ open "build/SVG Browser.app"
   - It runs only with a clean tree and a pushed tag.
   - It runs `swift test` and `build-app.sh`, zips with `ditto -c -k --keepParent`, then runs `gh release create`.
   - Release notes are install instructions plus notes GitHub generates from merged pull requests.
+  - When `gh` has its own saved login, `release.sh` uses it rather than a `GITHUB_TOKEN`/`GH_TOKEN` from the environment. The author's shell exports a token that is invalid for this repo, and `gh` prefers environment tokens. Scripts do not see the author's shell shortcut that works around this.
+  - The login is checked before the tests and build, so a bad login fails fast.
 - CI (`.github/workflows/test.yml`) runs `swift test` and `build-app.sh` on pushes to `main` and on pull requests.
   - It runs on `macos-26`, because the app needs the macOS 26 SDK.
   - It fetches full history, so the version can be read from tags.
