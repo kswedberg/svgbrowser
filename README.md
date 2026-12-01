@@ -49,18 +49,21 @@ git push origin v1.0.0
 - ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
 - A Finder-style status bar at the bottom shows the SVG count ("240 SVGs" or "3 of 240 selected"). Its slider sets the preview size: 32–128 pt in the grid and 16–64 pt in the list. View › Hide Status Bar (⌘/) turns it off.
 - In list view, each SVG's tags are listed under its name, in smaller, lighter text.
-- Double-click an SVG to open it in the preview window (like Quick Look). The arrow keys step through the SVGs shown, every copy command and Get Info act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
-- **File › Get Info** (⌘I) opens an Info window for each selected SVG (up to 10): size, dimensions, location, dates and tags.
+- Double-click an SVG to open it in the preview window (like Quick Look). The arrow keys step through the SVGs shown, every copy command, Get Info and View Source act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
+- **File › Get Info** (⌘I) opens the info tray at the bottom of the sidebar. It shows the size, dimensions, location, dates and tags of the SVG you selected last. To minimize it, click its header or press ⌘I again. The app remembers whether it is open.
+- **File › View Source** (⌥⌘U) opens a window with the code of each selected SVG (up to 10), exactly as it is in the file. You can select and copy any part of it.
 - Drag SVGs into a text editor or IDE to insert their code. You get the same web-ready code as ⌘C. Dragging a selected SVG brings the whole selection.
 - The selection is kept when you change folders or search, so you can build a sprite from several places. The status bar shows the selection count, and the total when some selected SVGs are in other folders or hidden by a search.
-- The sidebar folders, the view mode and the preview sizes are remembered between launches.
+- **Settings › Previews** sets the colors SVGs are drawn on. **Automatic** (the default) uses white in Light Mode and dark gray in Dark Mode, where black one-color icons are drawn in white. **Light** and **Dark** always use one of them. **Checkerboard** follows the appearance and shows transparent areas.
+- The sidebar folders, the view mode, the preview sizes and colors are remembered between launches.
 
 ### Menus
 
 | Menu | Item | Shortcut |
 | ------ | ------ | ---------- |
 | File | Open Folder… | ⌘O |
-| File | Get Info | ⌘I |
+| File | Get Info / Hide Info (the info tray) | ⌘I |
+| File | View Source | ⌥⌘U |
 | Edit | Copy: web-ready SVG code, starting at the `<svg>` tag with anything before it left out. Several SVGs are joined by line breaks. | ⌘C |
 | Edit | Copy File Contents (exactly as in the file) | ⌥⌘C |
 | Edit | Select All / Deselect All | ⌘A / ⇧⌘A |

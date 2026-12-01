@@ -104,7 +104,8 @@ final class Library {
         Self.setPasteboard(SVGSprite.build(items))
     }
 
-    private static func read(_ file: SVGFile) -> String? {
+    /// The file's text, in whatever encoding it declares (UTF-8 when none). Also used by View Source.
+    static func read(_ file: SVGFile) -> String? {
         var encoding = String.Encoding.utf8
         return try? String(contentsOf: file.url, usedEncoding: &encoding)
     }

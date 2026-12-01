@@ -13,8 +13,10 @@ struct HelpView: View {
                     Text("The sidebar shows **All SVGs** and each top-level subfolder, with counts. ⌘-click to add or remove folders, or ⇧-click to select a range of them. Choosing **All SVGs** clears the folder selection. The app remembers what you choose. SVGs are grouped by subfolder.")
                     Text("Choose **View › as Grid** or **View › as List**, or use the buttons in the toolbar. In the grid, each preview is above its name. In the list, it is to the left, and the tags are listed under the name.")
                     Text("Double-click an SVG to open it in the preview window. The arrow keys step to the next or previous SVG, and the copy commands copy the SVG shown. To close the window, press ⌘W or Esc.")
-                    Text("To see an SVG's size, dimensions, location, dates and tags, select it and choose **File › Get Info** (⌘I).")
+                    Text("To see an SVG's size, dimensions, location, dates and tags, choose **File › Get Info** (⌘I). The info tray slides up at the bottom of the sidebar and shows the SVG you selected last. To minimize it, click its header or press ⌘I again.")
+                    Text("To see an SVG's code exactly as it is in the file, select it and choose **File › View Source** (⌥⌘U). Each SVG opens in its own window, where you can select and copy any part of the code.")
                     Text("The status bar at the bottom of the window shows how many SVGs are shown, and how many of them are selected. To make the previews larger or smaller, drag the slider at its right end. The grid and the list each keep their own size. To hide or show the status bar, choose **View › Hide Status Bar**.")
+                    Text("To change the colors behind the previews, open **Settings** and choose an option for **Previews**. **Automatic** uses white in Light Mode and dark gray in Dark Mode, where black one-color SVGs are drawn in white. **Light** and **Dark** always use one of them. **Checkerboard** follows the appearance and shows transparent areas.")
                     Text("Hold the pointer over an SVG to see its path and tags. If files change on disk, choose **View › Reload**.")
                 }
                 HelpSection("Searching") {
@@ -59,7 +61,8 @@ struct HelpView: View {
 
     private static let shortcuts: [(keys: String, action: String)] = [
         ("⌘O", "Open a folder"),
-        ("⌘I", "Get Info for the selected SVGs"),
+        ("⌘I", "Show or minimize the info tray"),
+        ("⌥⌘U", "View the source of the selected SVGs"),
         ("⌘,", "Settings"),
         ("⌘1", "View as grid"),
         ("⌘2", "View as list"),

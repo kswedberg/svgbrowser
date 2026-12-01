@@ -4,17 +4,19 @@ import SwiftUI
 struct SVGBrowserApp: App {
     @State private var library = Library()
     @State private var preview = PreviewModel()
+    @State private var info = InfoTray()
 
     var body: some Scene {
         Window("SVG Browser", id: "main") {
             ContentView()
                 .environment(library)
                 .environment(preview)
+                .environment(info)
                 .frame(minWidth: 560, minHeight: 400)
         }
         .commands {
             SidebarCommands()
-            BrowserCommands(library: library)
+            BrowserCommands(library: library, info: info)
         }
         Settings {
             SettingsView()
@@ -25,14 +27,15 @@ struct SVGBrowserApp: App {
             PreviewWindow()
                 .environment(library)
                 .environment(preview)
+                .environment(info)  // its context menu has Get Info
         }
         .defaultSize(width: 520, height: 560)
-        // File › Get Info (⌘I): one window per SVG; opening the same SVG again brings its window forward.
-        WindowGroup("Info", for: SVGFile.ID.self) { $id in
-            InfoView(id: id)
+        // File › View Source (⌥⌘U): one window per SVG; opening the same SVG again brings its window forward.
+        WindowGroup("Source", id: "source", for: SVGFile.ID.self) { $id in
+            SourceView(id: id)
                 .environment(library)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 640, height: 520)
         Window("SVG Browser Help", id: "help") {
             HelpView()
         }
@@ -64,6 +67,7 @@ extension FocusedValues {
 /// Edit › Copy and Select All are the standard items; the list and grid handle them.
 struct BrowserCommands: Commands {
     let library: Library
+    let info: InfoTray
     @FocusedBinding(\.selection) private var selection
     @AppStorage("viewMode") private var mode = ViewMode.grid
     @AppStorage("showStatusBar") private var showStatusBar = true
@@ -73,8 +77,14 @@ struct BrowserCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open Folder…") { library.chooseFolder() }
                 .keyboardShortcut("o")
-            Button("Get Info") { openInfoWindows(for: selection ?? [], in: library, with: openWindow) }
-                .keyboardShortcut("i")
+            // Opens or minimizes the info tray at the bottom of the sidebar.
+            Button(info.isOpen ? "Hide Info" : "Get Info") {
+                if info.isOpen { info.isOpen = false } else { info.show(selection ?? [], in: library) }
+            }
+            .keyboardShortcut("i")
+            // ⌥⌘U, as for View Source in Safari and Chrome.
+            Button("View Source") { openSourceWindows(for: selection ?? [], in: library, with: openWindow) }
+                .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled((selection ?? []).isEmpty)
         }
         CommandGroup(after: .pasteboard) {
@@ -136,6 +146,7 @@ struct ContentView: View {
     /// appears and after a view-mode switch, like Finder's file view; not on folder changes, so keyboard
     /// navigation in the sidebar keeps working.
     @State private var focusedMode: ViewMode?
+    @Environment(InfoTray.self) private var info
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -173,7 +184,11 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
+            // The tray goes on here, not inside SidebarView, so tray changes don't rebuild the folder list.
             SidebarView(selection: $scopes)
+                // Hard: the tray shows text at rest, so rows under it need a backing, not just a fade.
+                .scrollEdgeEffectStyle(.hard, for: .bottom)
+                .safeAreaBar(edge: .bottom, spacing: 0) { InfoTrayView() }
         } detail: {
             detail
         }
@@ -186,6 +201,11 @@ struct ContentView: View {
         .onChange(of: library.baseURL) {
             selection = []
             scopes = [""]
+        }
+        // The info tray follows the last selected SVG.
+        .onChange(of: selection) { old, new in
+            info.fileID = InfoTray.target(
+                current: info.fileID, old: old, new: new, order: sections.flatMap { $0.files.map(\.id) })
         }
         // Done after the update, not from inside the sidebar table's delegate callback.
         .onChange(of: scopes) { old, new in
@@ -658,6 +678,7 @@ struct EditCommandResponder: NSViewRepresentable {
 
 struct CopyMenu: View {
     @Environment(Library.self) private var library
+    @Environment(InfoTray.self) private var info
     @Environment(\.openWindow) private var openWindow
     let targets: Set<SVGFile.ID>
 
@@ -669,7 +690,8 @@ struct CopyMenu: View {
         Divider()
         Button(many ? "Copy \(targets.count) SVGs as Sprite" : "Copy as Sprite") { library.copySprite(targets) }
         Divider()
-        Button("Get Info") { openInfoWindows(for: targets, in: library, with: openWindow) }
+        Button("Get Info") { info.show(targets, in: library) }
+        Button("View Source") { openSourceWindows(for: targets, in: library, with: openWindow) }
     }
 }
 
@@ -679,24 +701,67 @@ struct SVGThumbnail: View {
     let modified: Date?
     let size: CGFloat
 
+    @AppStorage("previewColors") private var colors = PreviewColors.automatic
+    @Environment(\.colorScheme) private var colorScheme
+
     static func padding(_ size: CGFloat) -> CGFloat { size / 6 }
     /// Full tile width: the preview plus padding on both sides.
     static func tileSize(_ size: CGFloat) -> CGFloat { size + 2 * padding(size) }
 
     var body: some View {
+        let dark = colors.isDark(in: colorScheme)
         Group {
-            if let image = SVGImageCache.image(for: url, modified: modified) {
-                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+            if let image = SVGImageCache.image(for: url, modified: modified, onDark: dark) {
+                Image(nsImage: image).renderingMode(image.isTemplate ? .template : .original)
+                    .resizable().interpolation(.high).scaledToFit().foregroundStyle(.white)
             } else {
                 Image(systemName: "questionmark.square.dashed").foregroundStyle(.secondary)
             }
         }
         .frame(width: size, height: size)
         .padding(Self.padding(size))
-        // Light tile so dark and currentColor icons stay visible in Dark Mode.
-        .background(.white, in: .rect(cornerRadius: 6))
+        .background { PreviewTile(colors: colors, dark: dark).clipShape(.rect(cornerRadius: 6)) }
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
         .accessibilityHidden(true)
+    }
+}
+
+/// Settings › Previews: the colors SVGs are drawn on. Saved as `previewColors`.
+enum PreviewColors: String {
+    case automatic, light, dark, checkerboard
+
+    /// On a dark tile, near-black one-color SVGs are drawn in white.
+    func isDark(in scheme: ColorScheme) -> Bool {
+        switch self {
+        case .light: false
+        case .dark: true
+        case .automatic, .checkerboard: scheme == .dark
+        }
+    }
+}
+
+/// The tile behind an SVG: white, dark gray (#121212) or a checkerboard in those colors.
+struct PreviewTile: View {
+    let colors: PreviewColors
+    let dark: Bool
+
+    var body: some View {
+        let base = dark ? Color(white: 18 / 255) : .white
+        if colors == .checkerboard {
+            Canvas { context, size in
+                let square: CGFloat = 8
+                var squares = Path()
+                for row in 0..<Int((size.height / square).rounded(.up)) {
+                    for column in stride(from: row % 2, to: Int((size.width / square).rounded(.up)), by: 2) {
+                        squares.addRect(CGRect(x: CGFloat(column) * square, y: CGFloat(row) * square, width: square, height: square))
+                    }
+                }
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(base))
+                context.fill(squares, with: .color(dark ? Color(white: 0.2) : Color(white: 0.85)))
+            }
+        } else {
+            base
+        }
     }
 }
 
@@ -706,16 +771,43 @@ enum SVGImageCache {
 
     /// Keyed by path and modification date, so a file changed on disk is read again after a Reload.
     /// `points` is the longest side it is drawn at; SwiftUI then only scales down, so nothing blurs.
-    static func image(for url: URL, modified: Date?, points: CGFloat = 128) -> NSImage? {
-        let key = "\(url.path)\n\(modified?.timeIntervalSinceReferenceDate ?? 0)\n\(points)" as NSString
+    /// With `onDark`, a near-black one-color SVG comes back as a template, for drawing in white.
+    static func image(for url: URL, modified: Date?, points: CGFloat = 128, onDark: Bool = false) -> NSImage? {
+        let key = "\(url.path)\n\(modified?.timeIntervalSinceReferenceDate ?? 0)\n\(points)\n\(onDark)" as NSString
         if let image = cache.object(forKey: key) { return image }
         guard let image = NSImage(contentsOf: url), image.isValid, image.size.width > 0, image.size.height > 0 else {
             return nil
         }
         let scale = points / max(image.size.width, image.size.height)
         image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.isTemplate = onDark && isNearBlack(image)
         cache.setObject(image, forKey: key)
         return image
+    }
+
+    /// True when every visible pixel is near black: one-color icons, whether black comes from the
+    /// default fill, `currentColor`, or an explicit color (Feather's `#000`, Orion's `#202020`).
+    /// shortcut: a black icon with colored or white details stays as it is, so on a dark tile its
+    /// black parts are hard to see. Recoloring the SVG code would not fix the 5 such icons in the
+    /// author's 8,550, which draw white details on black.
+    static func isNearBlack(_ image: NSImage) -> Bool {
+        let side = 32
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = context.data else { return false }
+        let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side * 4)
+        var visible = false
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] > 50 {
+            // Premultiplied: near black means every channel is under 30 % of the alpha.
+            if Int(max(pixels[i], pixels[i + 1], pixels[i + 2])) * 10 > Int(pixels[i + 3]) * 3 { return false }
+            visible = true
+        }
+        return visible
     }
 }
 
@@ -725,6 +817,7 @@ extension SVGFile {
 
 struct SettingsView: View {
     @Environment(Library.self) private var library
+    @AppStorage("previewColors") private var previewColors = PreviewColors.automatic
 
     var body: some View {
         Form {
@@ -736,6 +829,23 @@ struct SettingsView: View {
                     Button("Choose…") { library.chooseFolder() }
                 }
             }
+            .padding(.bottom, 12)
+            LabeledContent("Previews") {
+                VStack(alignment: .leading) {
+                    Picker("Previews", selection: $previewColors) {
+                        Text("Automatic").tag(PreviewColors.automatic)
+                        Text("Light").tag(PreviewColors.light)
+                        Text("Dark").tag(PreviewColors.dark)
+                        Text("Checkerboard").tag(PreviewColors.checkerboard)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    Text("Automatic uses white in Light Mode and dark gray in Dark Mode. On dark gray, black one-color SVGs are drawn in white. Checkerboard follows the appearance too.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.bottom, 12)
             LabeledContent("Tags") {
                 VStack(alignment: .leading) {
                     Text("Stored in \(SVGScanner.tagFileName) in the SVG folder. Edit that file to change tags; new SVGs get tags on reload.")

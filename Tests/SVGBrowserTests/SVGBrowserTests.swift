@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -104,6 +105,19 @@ import Testing
     #expect(SVGText.fromRoot("<svgfoo/>") == "<svgfoo/>")  // not an <svg> tag: unchanged
 }
 
+@MainActor @Test func onlyNearBlackOneColorSVGsTurnWhiteOnDark() throws {
+    func nearBlack(_ body: String) throws -> Bool {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">"# + body + "</svg>"
+        return SVGImageCache.isNearBlack(try #require(NSImage(data: Data(svg.utf8))))
+    }
+    #expect(try nearBlack(#"<rect width="10" height="5"/>"#))                                  // default fill
+    #expect(try nearBlack(##"<path d="M0 5h10" stroke="#202020" stroke-width="4" fill="none"/>"##)) // Orion
+    #expect(try nearBlack(#"<rect width="10" height="10" fill="currentColor" opacity=".4"/>"#)) // duotone layer
+    #expect(try !nearBlack(#"<rect width="10" height="10"/><rect width="4" height="4" fill="red"/>"#))
+    #expect(try !nearBlack(##"<rect width="10" height="10"/><path d="M2 5h6" stroke="#fff" stroke-width="2"/>"##))
+    #expect(try !nearBlack(""))                                                                // nothing drawn
+}
+
 @Test func statusBarTextLikeFinder() {
     #expect(StatusBar.text(shown: 1, selectedShown: 0, selectedTotal: 0) == "1 SVG")
     #expect(StatusBar.text(shown: 8550, selectedShown: 0, selectedTotal: 0) == "8,550 SVGs")
@@ -178,6 +192,23 @@ import Testing
     #expect(preview.currentID == "a/x.svg")   // wraps past the end
     preview.step(-1)
     #expect(preview.currentID == "b/z.svg")   // and back past the start
+}
+
+@Test func infoTrayFollowsLastSelectedSVG() {
+    let order = ["a", "b", "c", "d", "e"]
+    func target(_ current: String?, _ old: Set<String>, _ new: Set<String>) -> String? {
+        InfoTray.target(current: current, old: old, new: new, order: order)
+    }
+    #expect(target(nil, [], ["c"]) == "c")                       // click
+    #expect(target("c", ["c"], ["d"]) == "d")                    // click another, or an arrow key
+    #expect(target("b", ["b"], ["b", "e"]) == "e")               // ⌘-click adds one
+    #expect(target("b", ["b"], ["b", "c", "d"]) == "d")          // ⇧-click down: the range's far end
+    #expect(target("d", ["d"], ["b", "c", "d"]) == "b")          // ⇧-click up
+    #expect(target(nil, [], Set(order)) == "a")                  // Select All with nothing shown yet
+    #expect(target("b", ["b", "e"], ["e"]) == "e")              // ⌘-click removes the shown SVG
+    #expect(target("b", ["b", "e"], ["b"]) == "b")              // removing another keeps it
+    #expect(target("b", ["b"], []) == nil)                       // Deselect All
+    #expect(target(nil, [], ["x", "y"]) == "x")                  // not shown: ID order, not set order
 }
 
 @Test func dimensionsComeFromSizeOrViewBox() {

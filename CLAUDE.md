@@ -47,7 +47,7 @@ open "build/SVG Browser.app"
 | `Library.swift` | `@MainActor @Observable` store: base folder, loading, copy-to-pasteboard |
 | `Views.swift` | App, menu commands, sidebar, grid, list, settings, thumbnails |
 | `GridNavigation.swift` | Arrow-key movement in the sectioned grid (pure, unit-tested) |
-| `DetailWindows.swift` | Preview window (`PreviewModel`, `PreviewWindow`) and Get Info windows (`InfoView`, `SVGInfo`) |
+| `DetailWindows.swift` | Preview window (`PreviewModel`, `PreviewWindow`), the Get Info tray (`InfoTray`, `InfoTrayView`, `SVGInfo`) and View Source windows (`SourceView`) |
 | `HelpView.swift` | The Help window (Help › SVG Browser Help, ⌘?) |
 | `Icon/AppIcon.svg` | App icon source (1024×1024) |
 | `Icon/render-icon.swift` | Renders the SVG to an `.iconset`, which `build-app.sh` turns into `AppIcon.icns` |
@@ -62,6 +62,8 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - `scopes`: the selected sidebar folders as an array. `[""]` means All SVGs. The older single-folder `scope` key is read only when `scopes` is missing.
   - `gridPreviewSize` and `listPreviewSize`: the slider values, in points.
   - `showStatusBar`: whether the status bar is shown.
+  - `showInfo`: whether the info tray is open or minimized.
+  - `previewColors`: the Settings › Previews choice: `automatic`, `light`, `dark` or `checkerboard`.
 - `svg-tags.json` lives in the base folder:
   - One line per SVG: `"relative/path.svg": ["tag", …]`. This keeps the file easy to read, hand-edit and diff.
   - Later scans generate tags only for SVGs missing from the file.
@@ -138,18 +140,39 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - Help › SVG Browser Help (⌘?) opens a SwiftUI `Window` scene with `HelpView`, which replaces the default "Help isn't available" item. An Apple Help Book (a separate bundle that needs a search index and registration) was avoided as too much setup.
 - When a menu item, shortcut or user-facing behavior changes, update `HelpView` (prose and the shortcut list) and the README menu table too.
 
-### Preview and Get Info windows
+### Preview window, info tray and View Source windows
 - **Preview:** double-click opens a single `Window("Preview")`, like Quick Look. Opening another SVG reuses the window.
   - `PreviewModel` is shared through the environment. It snapshots the shown SVGs in display order when the preview opens; ← → ↑ ↓ step through them and wrap around.
-  - The window reuses `EditCommandResponder`: Copy, the arrow keys, and Esc (`cancel`) to close. It also publishes `PreviewModel.selection` (a one-item set) as the focused `selection`. So ⌥⌘C, ⌃⌘C, ⇧⌘C and ⌘I act on the SVG shown.
+  - The window reuses `EditCommandResponder`: Copy, the arrow keys, and Esc (`cancel`) to close. It also publishes `PreviewModel.selection` (a one-item set) as the focused `selection`. So ⌥⌘C, ⌃⌘C, ⇧⌘C, ⌘I and ⌥⌘U act on the SVG shown.
   - ⌘W and the close button come with the window.
   - It draws the SVG at 1,024 pt (`SVGImageCache` `points:`), so it stays sharp.
 - **Double-click detection:**
   - In the grid, `click` checks `NSApp.currentEvent?.clickCount == 2`. A separate count-2 tap gesture would delay single clicks.
   - The list uses `.contextMenu(forSelectionType:primaryAction:)`. The table's own menu targets the clicked row, or the selection when that row is in it, and `primaryAction` handles double-click and Return.
-- **Get Info (⌘I):** File menu and context menu. It opens a `WindowGroup(for: SVGFile.ID.self)` window per SVG, so asking again for the same SVG brings its window forward.
-  - It opens at most 10 windows, so Select All then ⌘I can't open thousands.
-  - File facts are read in `.task(id: file.modified)`, not during `body`.
+- **Get Info (⌘I): the info tray**, not a window. It replaced the earlier one-window-per-SVG Get Info.
+  - It sits at the bottom of the sidebar and shows one SVG: the last selected one. With the tray open, it slides up over the folder list. Minimized, only its header shows.
+  - ⌘I toggles it, and the menu item reads Get Info or Hide Info. Clicking the header toggles it too. The state is saved in `showInfo`.
+  - `InfoTray` (`@MainActor @Observable`, in the environment) holds `isOpen` and `fileID`. It uses plain UserDefaults with `didSet`, because `@AppStorage` does not work inside `@Observable`.
+  - It is injected into the Preview scene too, because `CopyMenu` (Get Info) reads it there.
+  - "Last selected" comes from `InfoTray.target` (pure, unit-tested). It runs on selection changes:
+    - One SVG added: that one.
+    - Several added at once (⇧-click, Select All): the one farthest from the current SVG in display order, which is where a ⇧-click range ends.
+    - None added: the current SVG while it stays selected, else the first selected one.
+  - Get Info from a menu or the context menu (`InfoTray.show`) shows the right-clicked SVG, or the preview's SVG, when the current one is not among the targets.
+  - The tray is a `safeAreaBar(edge: .bottom)` on `SidebarView`, so rows scroll under it and every row can still be scrolled into view. It is attached in `ContentView`, so tray changes don't rebuild the folder list.
+  - It has no background or shadow of its own. The sidebar is Liquid Glass, and glass takes no material on top.
+    - The system scroll edge effect marks rows under the tray.
+    - The style is `.hard`, because the tray shows text at rest and needs a backing, not just a fade.
+    - This follows the liquid-glass skill: no hand-made scrims under bars.
+  - Tray text is `.primary`, with labels set apart by weight. `.secondary` is too faint on glass.
+  - Under Reduce Motion it crossfades instead of sliding.
+  - Line limits on Where (3) and Tags (4) keep the tray shorter than the sidebar. The full text is in the tooltip.
+  - File facts are read in `.task(id: file)`, not during `body`. The id is the whole `SVGFile`: the same view shows another SVG when the selection changes, and two SVGs can share a modification date.
+- **View Source (⌥⌘U, as in Safari and Chrome):** File menu and context menu. It opens a `WindowGroup(id: "source", for: SVGFile.ID.self)` window per SVG, so asking again for the same SVG brings its window forward.
+  - It opens at most 10 windows (`openSourceWindows`), so Select All then ⌥⌘U can't open thousands.
+  - It shows the file exactly as it is (`Library.read`, the same text as Copy File Contents). It is read-only and not reformatted.
+  - The text is a read-only `NSTextView`, not SwiftUI `Text`, which lays out the whole string at once and is slow on large files. Edit › Copy and Select All reach it through the responder chain.
+  - It uses TextKit 1 (`usingTextLayoutManager: false`) with noncontiguous layout. A minified SVG is one paragraph, and TextKit 2 lays out whole paragraphs. On a 1.3 MB one-line file, TextKit 2 took 0.2–0.6 s for each scroll, selection or redraw, and stalled the app for about 17 s when other windows opened. TextKit 1 is instant after the first layout.
 - In list view, the tags line is `.caption` and `.tertiary`, quieter than the name.
 
 ### Keyboard focus
@@ -231,7 +254,14 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - The cache key and `SVGThumbnail`'s input include the file's modification date, so a file edited on disk redraws after Reload.
   - Clearing the cache alone would not be enough: SwiftUI never redraws a view whose inputs are unchanged.
 - Each image is resized to 128 pt on its longest side, so SwiftUI scales down instead of up and the preview stays sharp.
-- Previews sit on white tiles so black and `currentColor` icons stay visible in Dark Mode.
+- Settings › Previews (`PreviewColors`) sets the tile behind every preview: grid, list, info tray and Preview window.
+  - Automatic (the default) is white in Light Mode and #121212 in Dark Mode. Light and Dark always use one of them.
+  - Checkerboard follows the appearance, in 8 pt squares (`PreviewTile`, a `Canvas`). It shows transparent areas.
+- On the dark tile, near-black one-color SVGs are drawn in white. `SVGImageCache` marks them as template images, and the views draw templates with `.foregroundStyle(.white)`.
+  - "Near black" (`SVGImageCache.isNearBlack`, unit-tested): the image is drawn at 32×32 px, and every visible pixel has each channel under 30 % of its alpha.
+  - The pixel test was chosen over recoloring the SVG code (adding a root `fill` and `color` for `currentColor`). Measured on the 8,550 test icons, recoloring left 1,209 icons dark, because Feather and Orion set `#000` and `#202020` on each element. The pixel test leaves 5: Heroicons that draw white details on black. Recoloring would not fix those either.
+  - Colored SVGs keep their colors, so black parts of a colored icon stay black on the dark tile.
+  - The cache key includes the dark flag, so both versions can be cached.
 
 ## Verifying UI changes
 
@@ -252,6 +282,7 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - Sprites do not rewrite `#id` selectors inside `<style>`. The optimizer keeps all IDs when a `<style>` exists.
 - In list view, the console logs "Application performed a reentrant operation in its NSTableView delegate". It also appears without this app's list changes, and probably comes from SwiftUI's `List`. Apple says this warning will become an assert, which would crash the app.
 - The blur behind the pinned section headers was not visually verified.
+- The `.hard` scroll edge effect under the info tray was not visually verified. `cacheDisplay` snapshots draw the tray's text but not the glass sidebar's rows or the edge effect. The test hook confirmed the list's bottom inset (30 pt minimized, about 244 pt open) and that the last folder scrolls fully above the tray.
 
 ## Conventions
 
