@@ -2,6 +2,10 @@
 
 A native macOS app (SwiftUI, macOS 26+) for browsing a folder of SVGs.
 
+I built this app to replace [SVGSUS](https://github.com/department-stockholm/svgsus), which hasn't been updated for 9 years. The SVGSUS Mac app requires Rosetta (which I'm not installing), and a cursory search didn't turn up a viable alternative.
+
+> *CAUTION:* This app was "vibe coded" using Claude. I am not a Swift developer, though I do develop web apps, and I care about quality. The app works for me. If it doesn't work for you, let me know and I'll see what I can do to improve it.
+
 ## Install
 
 1. Download `SVG-Browser-<version>.zip` from the latest [release](../../releases/latest), unzip it, and move **SVG Browser** to your Applications folder.
@@ -35,10 +39,6 @@ git push origin v1.0.0
 
 `release.sh` stops unless the working tree is clean and the tag is on this commit and pushed. GitHub Actions runs the tests and a build on every push to `main` and every pull request (`.github/workflows/test.yml`).
 
-## License
-
-MIT. See [LICENSE](LICENSE).
-
 ## Use
 
 - On first launch, choose a folder or drop one on the window. To change it later, open **Settings** (⌘,).
@@ -55,7 +55,7 @@ MIT. See [LICENSE](LICENSE).
 - The selection is kept when you change folders or search, so you can build a sprite from several places. The status bar shows the selection count, and the total when some selected SVGs are in other folders or hidden by a search.
 - The sidebar folders, the view mode and the preview sizes are remembered between launches.
 
-## Menus
+### Menus
 
 | Menu | Item | Shortcut |
 | ------ | ------ | ---------- |
@@ -74,7 +74,7 @@ MIT. See [LICENSE](LICENSE).
 
 While you type in the search field, ⌘C and ⌘A act on the search text.
 
-## Tags
+### Tags
 
 The first scan writes `svg-tags.json` to the base folder, with one line per SVG. Tags come from:
 
@@ -85,7 +85,7 @@ The first scan writes `svg-tags.json` to the base folder, with one line per SVG.
 
 You can edit the file by hand. Later scans only add tags for new SVGs. Entries for SVGs that are missing are kept, so renaming a folder, or an iCloud file that is not downloaded, never loses your edits. **Settings › Regenerate All Tags** rebuilds the whole file from the SVGs that exist and discards your edits. If the file cannot be read, the app reports it and does not overwrite it.
 
-## Optimizer
+### Optimizer
 
 The optimizer does a conservative subset of what SVGO does. It removes:
 
@@ -95,3 +95,8 @@ The optimizer does a conservative subset of what SVGO does. It removes:
 - extra whitespace
 
 It also rounds numbers to 3 decimals. It is safe for path arc flags. Unparsable files are copied unchanged.
+
+
+## License
+
+MIT. See [LICENSE](LICENSE).
