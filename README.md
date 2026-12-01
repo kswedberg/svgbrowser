@@ -15,30 +15,6 @@ I built this app to replace [SVGSUS](https://github.com/department-stockholm/svg
    xattr -dr com.apple.quarantine "/Applications/SVG Browser.app"
    ```
 
-## Build and run
-
-```sh
-./build-app.sh                  # creates "build/SVG Browser.app"
-open "build/SVG Browser.app"
-swift test                      # unit tests for tagging, search, the optimizer and sprites
-```
-
-You can also open `Package.swift` in Xcode and run the `SVGBrowser` scheme.
-
-The app icon comes from `Icon/AppIcon.svg`. `build-app.sh` renders it to `AppIcon.icns` whenever the SVG changes.
-
-## Releasing
-
-Releases are tagged `vMAJOR.MINOR.PATCH`. `build-app.sh` takes the app version from the latest tag and the build number from the commit count. To publish a release, you need the [GitHub CLI](https://cli.github.com) (`gh`):
-
-```sh
-git tag v1.0.0
-git push origin v1.0.0
-./release.sh   # tests, builds, zips, and creates the GitHub release with install notes
-```
-
-`release.sh` stops unless the working tree is clean and the tag is on this commit and pushed. GitHub Actions runs the tests and a build on every push to `main` and every pull request (`.github/workflows/test.yml`).
-
 ## Use
 
 - On first launch, choose a folder or drop one on the window. To change it later, open **Settings** (⌘,).
@@ -99,6 +75,31 @@ The optimizer does a conservative subset of what SVGO does. It removes:
 
 It also rounds numbers to 3 decimals. It is safe for path arc flags. Unparsable files are copied unchanged.
 
+## Development
+
+### Build and run
+
+```sh
+./build-app.sh                  # creates "build/SVG Browser.app"
+open "build/SVG Browser.app"
+swift test                      # unit tests for tagging, search, the optimizer and sprites
+```
+
+You can also open `Package.swift` in Xcode and run the `SVGBrowser` scheme.
+
+The app icon comes from `Icon/AppIcon.svg`. `build-app.sh` renders it to `AppIcon.icns` whenever the SVG changes.
+
+### Releasing
+
+Releases are tagged `vMAJOR.MINOR.PATCH`. `build-app.sh` takes the app version from the latest tag and the build number from the commit count. To publish a release, you need the [GitHub CLI](https://cli.github.com) (`gh`):
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+./release.sh   # tests, builds, zips, and creates the GitHub release with install notes
+```
+
+`release.sh` stops unless the working tree is clean and the tag is on this commit and pushed. GitHub Actions runs the tests and a build on every push to `main` and every pull request (`.github/workflows/test.yml`).
 
 ## License
 
