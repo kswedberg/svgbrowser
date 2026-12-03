@@ -1,5 +1,7 @@
 enum MoveDirection {
     case left, right, up, down
+    /// The first or last SVG: ⌘↑/⌘↓ and ⌥↑/⌥↓.
+    case first, last
 }
 
 /// Arrow-key movement in the sectioned grid: one SVG left or right, one row up or down, crossing into
@@ -11,6 +13,11 @@ enum GridNavigation {
         var (s, i) = position
         let count = counts[s]
         switch direction {
+        case .first:
+            (s, i) = (0, 0)
+        case .last:
+            s = counts.count - 1
+            i = counts[s] - 1
         case .left:
             if i > 0 { i -= 1 } else if s > 0 { s -= 1; i = counts[s] - 1 }
         case .right:

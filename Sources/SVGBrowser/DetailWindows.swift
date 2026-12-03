@@ -20,6 +20,16 @@ final class PreviewModel {
         index = ids.firstIndex(of: id) ?? 0
     }
 
+    /// Arrow keys step to the previous or next SVG, wrapping around; ⌘↑/⌘↓ and ⌥↑/⌥↓ go to the first or last.
+    func move(_ direction: MoveDirection) {
+        switch direction {
+        case .left, .up: step(-1)
+        case .right, .down: step(1)
+        case .first: index = 0
+        case .last: index = max(0, ids.count - 1)
+        }
+    }
+
     /// Next (+1) or previous (-1), wrapping around at either end.
     func step(_ delta: Int) {
         guard !ids.isEmpty else { return }
@@ -64,7 +74,7 @@ struct PreviewWindow: View {
             focusRequest: 0,
             copy: copyAction,
             selectAll: nil,
-            move: { preview.step($0 == .left || $0 == .up ? -1 : 1) },
+            move: { preview.move($0) },
             cancel: { dismissWindow(id: "preview") }))
     }
 }
@@ -179,13 +189,24 @@ final class InfoTray {
     /// The last selected SVG, or the one Get Info was chosen for.
     var fileID: SVGFile.ID?
 
-    /// Get Info for `ids` (the selection, the SVG in the preview, or a right-clicked SVG): opens the
-    /// tray. It keeps the SVG shown when that is one of `ids`; otherwise it shows the first in library order.
+    /// The SVG that Get Info and Show in Finder act on, given `ids` (the selection, the SVG in the
+    /// preview, or a right-clicked SVG): the one the tray shows when it is among `ids`, else the first
+    /// of `ids` in library order.
+    func file(for ids: Set<SVGFile.ID>, in library: Library) -> SVGFile? {
+        if let fileID, ids.contains(fileID), let file = library.files.first(where: { $0.id == fileID }) { return file }
+        return library.files.first { ids.contains($0.id) }
+    }
+
+    /// Get Info: opens the tray on `file(for:in:)`.
     func show(_ ids: Set<SVGFile.ID>, in library: Library) {
-        if fileID.map(ids.contains) != true, let first = library.files.first(where: { ids.contains($0.id) }) {
-            fileID = first.id
-        }
+        if let file = file(for: ids, in: library) { fileID = file.id }
         isOpen = true
+    }
+
+    /// File › Show in Finder: opens a Finder window with `file(for:in:)` selected.
+    func showInFinder(_ ids: Set<SVGFile.ID>, in library: Library) {
+        guard let file = file(for: ids, in: library) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file.url])
     }
 
     /// The SVG to show after the selection changes from `old` to `new`, given the shown order:

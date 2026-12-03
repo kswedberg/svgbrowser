@@ -22,12 +22,13 @@ I built this app to replace [SVGSUS](https://github.com/department-stockholm/svg
 - The toolbar provides buttons for switching between grid and list views.
 - Search matches file names first and then tags. Each result shows its path relative to the base folder.
 - Right-click any SVG to copy it **for web** (starting at the `<svg>` tag), **as file contents**, **optimized**, or **as a sprite**. If the SVG is part of the selection, the menu acts on the whole selection.
-- ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
+- ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection; ⌘↑/⌥↑ and ⌘↓/⌥↓ jump to the first or last SVG, and Home/End scroll to the top or bottom. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
 - A Finder-style status bar at the bottom shows the SVG count ("240 SVGs" or "3 of 240 selected"). Its slider sets the preview size: 32–128 pt in the grid and 16–64 pt in the list. View › Hide Status Bar (⌘/) turns it off.
 - In list view, each SVG's tags are listed under its name, in smaller, lighter text.
-- Double-click an SVG to open it in the preview window (like Quick Look). The arrow keys step through the SVGs shown, every copy command, Get Info and View Source act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
+- Double-click an SVG to open it in the preview window (like Quick Look). The arrow keys step through the SVGs shown, every copy command, Get Info, View Source and Show in Finder act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
 - **File › Get Info** (⌘I) opens the info tray at the bottom of the sidebar. It shows the size, dimensions, location, dates and tags of the SVG you selected last. To minimize it, click its header or press ⌘I again. The app remembers whether it is open.
 - **File › View Source** (⌥⌘U) opens a window with the code of each selected SVG (up to 10), exactly as it is in the file. You can select and copy any part of it.
+- **File › Show in Finder** (⌥⌘R) opens a Finder window with the SVG you selected last highlighted.
 - Drag SVGs into a text editor or IDE to insert their code. You get the same web-ready code as ⌘C. Dragging a selected SVG brings the whole selection.
 - The selection is kept when you change folders or search, so you can build a sprite from several places. The status bar shows the selection count, and the total when some selected SVGs are in other folders or hidden by a search.
 - **Settings › Previews** sets the colors SVGs are drawn on. **Automatic** (the default) uses white in Light Mode and dark gray in Dark Mode, where black one-color icons are drawn in white. **Light** and **Dark** always use one of them. **Checkerboard** follows the appearance and shows transparent areas.
@@ -40,11 +41,13 @@ I built this app to replace [SVGSUS](https://github.com/department-stockholm/svg
 | File | Open Folder… | ⌘O |
 | File | Get Info / Hide Info (the info tray) | ⌘I |
 | File | View Source | ⌥⌘U |
+| File | Show in Finder | ⌥⌘R |
 | Edit | Copy: web-ready SVG code, starting at the `<svg>` tag with anything before it left out. Several SVGs are joined by line breaks. | ⌘C |
 | Edit | Copy File Contents (exactly as in the file) | ⌥⌘C |
 | Edit | Select All / Deselect All | ⌘A / ⇧⌘A |
 | Edit | Copy Optimized | ⌃⌘C |
 | Edit | Copy as Sprite | ⇧⌘C |
+| Edit | Search (go to the search field) | ⌥⌘F |
 | View | as Grid / as List | ⌘1 / ⌘2 |
 | View | Reload (rescan the folder) | ⌘R |
 | View | Show/Hide Sidebar | ⌃⌘S |
@@ -63,6 +66,8 @@ The first scan writes `svg-tags.json` to the base folder, with one line per SVG.
 - related words from macOS's on-device word embedding
 
 You can edit the file by hand. Later scans only add tags for new SVGs. Entries for SVGs that are missing are kept, so renaming a folder, or an iCloud file that is not downloaded, never loses your edits. **Settings › Regenerate All Tags** rebuilds the whole file from the SVGs that exist and discards your edits. If the file cannot be read, the app reports it and does not overwrite it.
+
+If your SVG folder is in iCloud Drive and macOS has offloaded some of the SVGs, the scan downloads them before tagging them. When there are many, the app says how many SVGs are downloading, because this can take a few minutes. The message appears on the loading screen, or in the status bar on a Reload.
 
 ### Optimizer
 

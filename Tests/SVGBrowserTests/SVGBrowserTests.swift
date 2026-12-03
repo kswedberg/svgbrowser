@@ -90,6 +90,8 @@ import Testing
     #expect(move(.up, 1, 0) == [0, 3])
     #expect(move(.up, 1, 6) == [1, 3])
     #expect(move(.down, 1, 6) == [1, 6])      // last SVG stays put
+    #expect(move(.first, 1, 4) == [0, 0])     // ⌘↑/⌥↑
+    #expect(move(.last, 0, 2) == [1, 6])      // ⌘↓/⌥↓
     #expect(move(.left, 0, 0) == [0, 0])
 }
 
@@ -105,6 +107,19 @@ import Testing
     #expect(SVGText.fromRoot("<svgfoo/>") == "<svgfoo/>")  // not an <svg> tag: unchanged
 }
 
+@Test func spacesOutPackedArcFlags() {
+    // Heroicons' badge-check: flags 0 0, then 1.946 and -.806; the implicit repeat packs 1.946.806.
+    #expect(SVGText.spacingArcFlags(inPath: "M7.8 4.7a3.42 3.42 0 001.946-.806 3.42 3.42 0 001.946.806")
+            == "M7.8 4.7a3.42 3.42 0 0 0 1.946-.806 3.42 3.42 0 0 0 1.946.806")
+    #expect(SVGText.spacingArcFlags(inPath: "M6 3a1 1 0 011-1h.01A3.7 3.7 0 0118 12.683")
+            == "M6 3a1 1 0 0 1 1-1h.01A3.7 3.7 0 0 1 18 12.683")
+    #expect(SVGText.spacingArcFlags(inPath: "a1e1 1e1 0 1,0 2e-1 3") == "a1e1 1e1 0 1 ,0  2e-1 3")  // extra spaces are harmless
+    // Numbers outside arcs are untouched, even ones that look like flags.
+    #expect(SVGText.spacingArcFlags(inPath: "M0 0l01 10c1 1 0 01 1 1") == "M0 0l01 10c1 1 0 01 1 1")
+    let svg = #"<svg><path d="M0 0a1 1 0 011 1"/><path id='a' d='M2 2l1 1'/></svg>"#
+    #expect(SVGText.spacingArcFlags(svg) == #"<svg><path d="M0 0a1 1 0 0 1 1 1"/><path id='a' d='M2 2l1 1'/></svg>"#)
+}
+
 @MainActor @Test func onlyNearBlackOneColorSVGsTurnWhiteOnDark() throws {
     func nearBlack(_ body: String) throws -> Bool {
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">"# + body + "</svg>"
@@ -118,11 +133,19 @@ import Testing
     #expect(try !nearBlack(""))                                                                // nothing drawn
 }
 
+@Test func localFilesAreNotOffloaded() {
+    #expect(!SVGScanner.isOffloaded(URL(fileURLWithPath: #filePath)))
+    #expect(!SVGScanner.isOffloaded(URL(fileURLWithPath: "/no/such/file.svg")))
+}
+
 @Test func statusBarTextLikeFinder() {
     #expect(StatusBar.text(shown: 1, selectedShown: 0, selectedTotal: 0) == "1 SVG")
     #expect(StatusBar.text(shown: 8550, selectedShown: 0, selectedTotal: 0) == "8,550 SVGs")
     #expect(StatusBar.text(shown: 240, selectedShown: 3, selectedTotal: 3) == "3 of 240 selected")
     #expect(StatusBar.text(shown: 240, selectedShown: 3, selectedTotal: 5) == "3 of 240 selected (5 in total)")
+    #expect(StatusBar.loadingText(downloads: 0) == "Scanning and tagging SVGs…")
+    #expect(StatusBar.loadingText(downloads: 99) == "Scanning and tagging SVGs…")
+    #expect(StatusBar.loadingText(downloads: 3642) == "Downloading 3,642 SVGs from iCloud. This can take a few minutes.")
 }
 
 @Test func externalEntitiesAreNeverResolved() throws {
@@ -192,6 +215,10 @@ import Testing
     #expect(preview.currentID == "a/x.svg")   // wraps past the end
     preview.step(-1)
     #expect(preview.currentID == "b/z.svg")   // and back past the start
+    preview.move(.first)
+    #expect(preview.currentID == "a/x.svg")
+    preview.move(.last)
+    #expect(preview.currentID == "b/z.svg")
 }
 
 @Test func infoTrayFollowsLastSelectedSVG() {

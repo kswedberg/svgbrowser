@@ -61,6 +61,8 @@ extension FocusedValues {
     /// The browser window's SVG selection, for the Edit menu. A binding, not closures: focused
     /// values are compared on every update, and closures never compare equal.
     @Entry var selection: Binding<Set<SVGFile.ID>>?
+    /// Edit › Search (⌥⌘F) sets this to true; the browser window then focuses its search field and resets it.
+    @Entry var searchRequest: Binding<Bool>?
 }
 
 /// File › Open Folder, Edit › copy and selection items, View › grid/list and Reload, Help.
@@ -69,6 +71,7 @@ struct BrowserCommands: Commands {
     let library: Library
     let info: InfoTray
     @FocusedBinding(\.selection) private var selection
+    @FocusedBinding(\.searchRequest) private var searchRequest
     @AppStorage("viewMode") private var mode = ViewMode.grid
     @AppStorage("showStatusBar") private var showStatusBar = true
     @Environment(\.openWindow) private var openWindow
@@ -86,6 +89,16 @@ struct BrowserCommands: Commands {
             Button("View Source") { openSourceWindows(for: selection ?? [], in: library, with: openWindow) }
                 .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled((selection ?? []).isEmpty)
+            // ⌥⌘R, as for Reveal in Finder in VS Code. Shows the last selected SVG, like Get Info.
+            Button("Show in Finder") { info.showInFinder(selection ?? [], in: library) }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled((selection ?? []).isEmpty)
+        }
+        // ⌥⌘F moves to the search field, as in Finder and Mail.
+        CommandGroup(after: .textEditing) {
+            Button("Search") { searchRequest = true }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(searchRequest == nil)
         }
         CommandGroup(after: .pasteboard) {
             let ids = selection ?? []
@@ -146,6 +159,9 @@ struct ContentView: View {
     /// appears and after a view-mode switch, like Finder's file view; not on folder changes, so keyboard
     /// navigation in the sidebar keeps working.
     @State private var focusedMode: ViewMode?
+    @FocusState private var searchFocused: Bool
+    /// Set by Edit › Search; a plain Bool binding, because focused values must not hold closures.
+    @State private var searchRequest = false
     @Environment(InfoTray.self) private var info
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -237,10 +253,13 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showStatusBar, library.baseURL != nil {
                 StatusBar(
-                    text: StatusBar.text(
-                        shown: visibleIDs.count,
-                        selectedShown: selection.lazy.filter(visibleIDs.contains).count,
-                        selectedTotal: selection.count),
+                    // A Reload keeps the icons showing, so the status bar is where it reports progress.
+                    text: library.isLoading && !library.files.isEmpty
+                        ? StatusBar.loadingText(downloads: library.downloadCount)
+                        : StatusBar.text(
+                            shown: visibleIDs.count,
+                            selectedShown: selection.lazy.filter(visibleIDs.contains).count,
+                            selectedTotal: selection.count),
                     previewSize: mode == .grid ? $gridPreviewSize : $listPreviewSize,
                     range: PreviewSize.of(mode).range)
             }
@@ -248,7 +267,14 @@ struct ContentView: View {
             // The toolbar has no background (so it lines up with the sidebar); keep scrolled content out from under it.
             .clipped()
             .focusedSceneValue(\.selection, $selection)
+            .focusedSceneValue(\.searchRequest, $searchRequest)
             .searchable(text: $query, prompt: "Search names and tags")
+            .searchFocused($searchFocused)
+            .onChange(of: searchRequest) { _, requested in
+                guard requested else { return }
+                searchFocused = true
+                searchRequest = false
+            }
             .navigationTitle(title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .toolbar {
@@ -284,7 +310,9 @@ struct ContentView: View {
                     .keyboardShortcut(.defaultAction)
             }
         } else if library.isLoading && library.files.isEmpty {
-            ProgressView("Scanning and tagging SVGs…")
+            ProgressView(StatusBar.loadingText(downloads: library.downloadCount))
+                .multilineTextAlignment(.center)
+                .padding()
         } else if sections.isEmpty {
             if isSearching {
                 ContentUnavailableView.search(text: query)
@@ -322,11 +350,20 @@ struct StatusBar: View {
         return selectedTotal == selectedShown ? base : "\(base) (\(selectedTotal.formatted()) in total)"
     }
 
+    /// What a running scan is doing. Waiting on 100 or more iCloud downloads is worth a warning;
+    /// fewer finish in a few seconds (about 25 a second).
+    nonisolated static func loadingText(downloads: Int) -> String {
+        guard downloads >= 100 else { return "Scanning and tagging SVGs…" }
+        return "Downloading \(countLabel(downloads, "SVG", "SVGs")) from iCloud. This can take a few minutes."
+    }
+
     var body: some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .help(text)  // long messages truncate in a narrow window
+            .padding(.horizontal, 104)  // stays centered and clear of the slider
             .frame(maxWidth: .infinity)
             .overlay(alignment: .trailing) {
                 Slider(value: $previewSize, in: range) { Text("Preview Size") }
@@ -410,53 +447,82 @@ struct SVGListView: View {
         // A table drag asks every selected row for an item. Only the first selected row supplies the
         // combined code; the rest return nil, so the drop gets the selection once, as one text item.
         let firstSelected = sections.lazy.flatMap(\.files).first { selection.contains($0.id) }?.id
-        List(selection: $selection) {
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.files) { file in
-                        HStack(spacing: 10) {
-                            SVGThumbnail(url: file.url, modified: file.modified, size: previewSize)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(file.name)
-                                if showPath {
-                                    Text(file.relativePath).font(.caption).foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            List(selection: $selection) {
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.files) { file in
+                            HStack(spacing: 10) {
+                                SVGThumbnail(url: file.url, modified: file.modified, size: previewSize)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(file.name)
+                                    if showPath {
+                                        Text(file.relativePath).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    // Quieter than the name: smaller and lighter.
+                                    Text(file.tags.joined(separator: ", "))
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
                                 }
-                                // Quieter than the name: smaller and lighter.
-                                Text(file.tags.joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 2)
+                            .help(file.tooltip)
+                            // List rows use itemProvider: onDrag on a row stops clicks from selecting it.
+                            .itemProvider {
+                                !selection.contains(file.id) || file.id == firstSelected
+                                    ? library.dragItem(file, selection: selection) : nil
                             }
                         }
-                        .padding(.vertical, 2)
-                        .help(file.tooltip)
-                        // List rows use itemProvider: onDrag on a row stops clicks from selecting it.
-                        .itemProvider {
-                            !selection.contains(file.id) || file.id == firstSelected
-                                ? library.dragItem(file, selection: selection) : nil
-                        }
+                    } header: {
+                        // Headers are tagged with the folder ID; without this, Select All selects them too.
+                        Text(section.title).selectionDisabled()
                     }
-                } header: {
-                    // Headers are tagged with the folder ID; without this, Select All selects them too.
-                    Text(section.title).selectionDisabled()
                 }
             }
+            // The table's own context menu targets the clicked row, or the selection when that row is in it;
+            // double-click (and Return) opens the preview.
+            .contextMenu(forSelectionType: SVGFile.ID.self) { ids in
+                CopyMenu(targets: ids)
+            } primaryAction: { ids in
+                guard let id = sections.lazy.flatMap(\.files).first(where: { ids.contains($0.id) })?.id else { return }
+                preview.show(id, in: sections)
+                openWindow(id: "preview")
+            }
+            // ⌘↑/⌘↓: the first or last SVG. The table itself does this for ⌥↑/⌥↓, as in Finder, and
+            // ⇧↑/⇧↓ extend the selection.
+            // shortcut: after ⌘↑/⌘↓, ⇧↑/⇧↓ need one plain arrow first, because the table only extends from
+            // selections it made itself; ⌥↑/⌥↓ don't have this problem.
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                guard press.modifiers.contains(.command), press.modifiers.isDisjoint(with: [.shift, .option, .control]),
+                      let file = press.key == .upArrow ? sections.first?.files.first : sections.last?.files.last
+                else { return .ignored }
+                selection = [file.id]
+                scroll(press.key == .upArrow ? .top : .bottom, with: proxy)
+                return .handled
+            }
+            // Home and End scroll without changing the selection. The table's own versions stop short:
+            // it measures rows lazily, so the list's height changes after it scrolls.
+            .onKeyPress(keys: [.home, .end]) { press in
+                scroll(press.key == .home ? .top : .bottom, with: proxy)
+                return .handled
+            }
+            .focused($isFocused)
+            .onAppear { if takesFocus { isFocused = true } }
+            // The list (an AppKit table) takes focus on click, so SwiftUI's copy hook works here.
+            .onCopyCommand(perform: selection.isEmpty ? nil : {
+                library.code(for: selection, format: .web).map { [NSItemProvider(object: $0 as NSString)] } ?? []
+            })
         }
-        // The table's own context menu targets the clicked row, or the selection when that row is in it;
-        // double-click (and Return) opens the preview.
-        .contextMenu(forSelectionType: SVGFile.ID.self) { ids in
-            CopyMenu(targets: ids)
-        } primaryAction: { ids in
-            guard let id = sections.lazy.flatMap(\.files).first(where: { ids.contains($0.id) })?.id else { return }
-            preview.show(id, in: sections)
-            openWindow(id: "preview")
+    }
+
+    /// The top is the first section, so its header shows too.
+    private func scroll(_ edge: VerticalEdge, with proxy: ScrollViewProxy) {
+        if edge == .top, let first = sections.first {
+            proxy.scrollTo(first.id, anchor: .top)
+        } else if let last = sections.last?.files.last {
+            proxy.scrollTo(last.id, anchor: .bottom)
         }
-        .focused($isFocused)
-        .onAppear { if takesFocus { isFocused = true } }
-        // The list (an AppKit table) takes focus on click, so SwiftUI's copy hook works here.
-        .onCopyCommand(perform: selection.isEmpty ? nil : {
-            library.code(for: selection, format: .web).map { [NSItemProvider(object: $0 as NSString)] } ?? []
-        })
     }
 }
 
@@ -473,6 +539,9 @@ struct SVGGridView: View {
     /// Last clicked or arrow-key-selected SVG; ⇧-click selects from here, arrow keys move from here.
     @State private var anchor: SVGFile.ID?
     @State private var contentWidth: CGFloat = 0
+    /// Home/End and the first/last SVG scroll to an edge: `proxy.scrollTo` cannot reach a cell of a
+    /// nested lazy grid that is far from the screen.
+    @State private var scrollPosition = ScrollPosition()
 
     /// The tile (preview plus its padding) with room for a name; small previews fit more columns.
     private var cellWidth: CGFloat { max(80, SVGThumbnail.tileSize(previewSize) + 40) }
@@ -510,11 +579,18 @@ struct SVGGridView: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
             }
+            .scrollPosition($scrollPosition)
             .background(EditCommandResponder(
                 takesFocus: takesFocus, focusRequest: focusRequest, copy: copyAction, selectAll: selectAll,
                 move: { direction in
-                    if let id = move(direction) { proxy.scrollTo(id) }
-                }))
+                    guard let id = move(direction) else { return }
+                    switch direction {
+                    case .first: scrollPosition.scrollTo(edge: .top)
+                    case .last: scrollPosition.scrollTo(edge: .bottom)
+                    default: proxy.scrollTo(id)
+                    }
+                },
+                scroll: { scrollPosition.scrollTo(edge: $0 == .top ? .top : .bottom) }))
         }
     }
 
@@ -522,11 +598,15 @@ struct SVGGridView: View {
     /// Returns the newly selected SVG, so the caller can scroll to it.
     private func move(_ direction: MoveDirection) -> SVGFile.ID? {
         guard let first = sections.first?.files.first else { return nil }
-        guard let anchor, let s = sections.firstIndex(where: { $0.files.contains { $0.id == anchor } }),
-              let i = sections[s].files.firstIndex(where: { $0.id == anchor })
-        else { return select(first.id) }
+        var start = (section: 0, index: 0)
+        if let anchor, let s = sections.firstIndex(where: { $0.files.contains { $0.id == anchor } }),
+           let i = sections[s].files.firstIndex(where: { $0.id == anchor }) {
+            start = (s, i)
+        } else if direction != .last {
+            return select(first.id)
+        }
         let target = GridNavigation.move(
-            direction, from: (s, i), counts: sections.map(\.files.count), columns: columns)
+            direction, from: start, counts: sections.map(\.files.count), columns: columns)
         return select(sections[target.section].files[target.index].id)
     }
 
@@ -611,6 +691,8 @@ struct EditCommandResponder: NSViewRepresentable {
     /// nil disables Edit › Select All.
     let selectAll: (@MainActor () -> Void)?
     let move: @MainActor (MoveDirection) -> Void
+    /// Home and End: scroll to the top or bottom without changing the selection.
+    var scroll: @MainActor (VerticalEdge) -> Void = { _ in }
     /// Esc; nil leaves it to the rest of the responder chain.
     var cancel: (@MainActor () -> Void)? = nil
 
@@ -618,6 +700,7 @@ struct EditCommandResponder: NSViewRepresentable {
         var copyAction: (@MainActor () -> Void)?
         var selectAllAction: (@MainActor () -> Void)?
         var moveAction: (@MainActor (MoveDirection) -> Void)?
+        var scrollAction: (@MainActor (VerticalEdge) -> Void)?
         var cancelAction: (@MainActor () -> Void)?
         var focusRequest = 0
         var takesFocusInWindow = false
@@ -642,6 +725,16 @@ struct EditCommandResponder: NSViewRepresentable {
         override func moveRight(_ sender: Any?) { moveAction?(.right) }
         override func moveUp(_ sender: Any?) { moveAction?(.up) }
         override func moveDown(_ sender: Any?) { moveAction?(.down) }
+        // ⌘↑/⌘↓ and ⌥↑/⌥↓ (standard key bindings): the first or last SVG, as in Finder.
+        override func moveToBeginningOfDocument(_ sender: Any?) { moveAction?(.first) }
+        override func moveToEndOfDocument(_ sender: Any?) { moveAction?(.last) }
+        override func moveToBeginningOfParagraph(_ sender: Any?) { moveAction?(.first) }
+        override func moveToEndOfParagraph(_ sender: Any?) { moveAction?(.last) }
+        // ⌥↑/⌥↓ send these before the paragraph moves; ignored here, so they don't beep.
+        override func moveBackward(_ sender: Any?) {}
+        override func moveForward(_ sender: Any?) {}
+        override func scrollToBeginningOfDocument(_ sender: Any?) { scrollAction?(.top) }
+        override func scrollToEndOfDocument(_ sender: Any?) { scrollAction?(.bottom) }
         // keyDown routes Tab here too; pass focus on like any other control.
         override func insertTab(_ sender: Any?) { window?.selectNextKeyView(self) }
         override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(self) }
@@ -668,6 +761,7 @@ struct EditCommandResponder: NSViewRepresentable {
         view.copyAction = copy
         view.selectAllAction = selectAll
         view.moveAction = move
+        view.scrollAction = scroll
         view.cancelAction = cancel
         if view.focusRequest != focusRequest {
             view.focusRequest = focusRequest
@@ -692,6 +786,7 @@ struct CopyMenu: View {
         Divider()
         Button("Get Info") { info.show(targets, in: library) }
         Button("View Source") { openSourceWindows(for: targets, in: library, with: openWindow) }
+        Button("Show in Finder") { info.showInFinder(targets, in: library) }
     }
 }
 
@@ -775,7 +870,11 @@ enum SVGImageCache {
     static func image(for url: URL, modified: Date?, points: CGFloat = 128, onDark: Bool = false) -> NSImage? {
         let key = "\(url.path)\n\(modified?.timeIntervalSinceReferenceDate ?? 0)\n\(points)\n\(onDark)" as NSString
         if let image = cache.object(forKey: key) { return image }
-        guard let image = NSImage(contentsOf: url), image.isValid, image.size.width > 0, image.size.height > 0 else {
+        // Packed arc flags confuse the renderer; a file the spacing leaves unchanged loads from its URL as before.
+        let text = try? String(contentsOf: url, encoding: .utf8)
+        let spaced = text.map(SVGText.spacingArcFlags)
+        let loaded = spaced != text ? spaced.flatMap { NSImage(data: Data($0.utf8)) } : NSImage(contentsOf: url)
+        guard let image = loaded, image.isValid, image.size.width > 0, image.size.height > 0 else {
             return nil
         }
         let scale = points / max(image.size.width, image.size.height)

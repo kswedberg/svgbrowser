@@ -41,9 +41,11 @@ enum SVGScanner {
     /// tags only for files the data file does not know yet (so hand edits survive). Entries for
     /// files that were not found are kept: a renamed folder or an iCloud file that is not downloaded
     /// must not erase hand-edited tags. `regenerateTags` rebuilds the file from the files found.
-    static func load(base: URL, regenerateTags: Bool) -> Result {
+    /// `downloading` gets the number of files tagging must wait for iCloud to download, when there are any.
+    static func load(base: URL, regenerateTags: Bool, downloading: (Int) -> Void = { _ in }) -> Result {
         let baseDepth = base.standardizedFileURL.pathComponents.count
         var files: [SVGFile] = []
+        var offloaded = Set<String>()
         let enumerator = FileManager.default.enumerator(
             at: base, includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants])
@@ -51,6 +53,12 @@ enum SVGScanner {
             guard url.pathExtension.lowercased() == "svg" else { continue }
             let relative = url.standardizedFileURL.pathComponents.dropFirst(baseDepth).joined(separator: "/")
             let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            // Reading an iCloud file that is not downloaded waits about a second for it alone; asking for
+            // all of them first lets iCloud fetch them together, so tagging and previews don't crawl.
+            if isOffloaded(url) {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+                offloaded.insert(relative)
+            }
             files.append(SVGFile(url: url, relativePath: relative, modified: modified))
         }
 
@@ -63,12 +71,12 @@ enum SVGScanner {
             } catch {
                 // Never overwrite a data file we failed to read: it may hold hand-edited tags.
                 return Result(
-                    files: tagged(files, stored: [:]),
+                    files: tagged(files, stored: [:], offloaded: offloaded, downloading: downloading),
                     tagFileError: "Could not read \(tagFileName): \(error.localizedDescription) Fix or delete the file. It was not overwritten.")
             }
         }
 
-        files = tagged(files, stored: stored)
+        files = tagged(files, stored: stored, offloaded: offloaded, downloading: downloading)
         var current = stored
         for file in files where stored[file.id] == nil { current[file.id] = file.tags }
         if current != stored {
@@ -89,7 +97,18 @@ enum SVGScanner {
         return Result(files: files, tagFileError: tagError)
     }
 
-    private static func tagged(_ files: [SVGFile], stored: [String: [String]]) -> [SVGFile] {
+    /// True for a file whose contents are in iCloud only. Reads the file's dataless flag: asking for
+    /// `ubiquitousItemDownloadingStatusKey` instead made scanning 14,000 files take 25 s, not 0.1 s.
+    static func isOffloaded(_ url: URL) -> Bool {
+        var info = stat()
+        return stat(url.path, &info) == 0 && info.st_flags & UInt32(SF_DATALESS) != 0
+    }
+
+    /// Tags files `stored` does not know; reading those waits for any that are still in iCloud.
+    private static func tagged(_ files: [SVGFile], stored: [String: [String]], offloaded: Set<String>,
+                               downloading: (Int) -> Void) -> [SVGFile] {
+        let waiting = offloaded.count { stored[$0] == nil }
+        if waiting > 0 { downloading(waiting) }
         var tagger = Tagger()
         return files.map { file in
             var file = file

@@ -15,16 +15,17 @@ struct HelpView: View {
                     Text("Double-click an SVG to open it in the preview window. The arrow keys step to the next or previous SVG, and the copy commands copy the SVG shown. To close the window, press ⌘W or Esc.")
                     Text("To see an SVG's size, dimensions, location, dates and tags, choose **File › Get Info** (⌘I). The info tray slides up at the bottom of the sidebar and shows the SVG you selected last. To minimize it, click its header or press ⌘I again.")
                     Text("To see an SVG's code exactly as it is in the file, select it and choose **File › View Source** (⌥⌘U). Each SVG opens in its own window, where you can select and copy any part of the code.")
+                    Text("To find an SVG's file, choose **File › Show in Finder** (⌥⌘R). A Finder window opens with the SVG you selected last highlighted.")
                     Text("The status bar at the bottom of the window shows how many SVGs are shown, and how many of them are selected. To make the previews larger or smaller, drag the slider at its right end. The grid and the list each keep their own size. To hide or show the status bar, choose **View › Hide Status Bar**.")
                     Text("To change the colors behind the previews, open **Settings** and choose an option for **Previews**. **Automatic** uses white in Light Mode and dark gray in Dark Mode, where black one-color SVGs are drawn in white. **Light** and **Dark** always use one of them. **Checkerboard** follows the appearance and shows transparent areas.")
                     Text("Hold the pointer over an SVG to see its path and tags. If files change on disk, choose **View › Reload**.")
                 }
                 HelpSection("Searching") {
-                    Text("Type in the search field to find SVGs by name or tag. Name matches come first. When you type several words, each word must match.")
+                    Text("Type in the search field to find SVGs by name or tag. To go to the search field from anywhere in the window, choose **Edit › Search** (⌥⌘F). Name matches come first. When you type several words, each word must match.")
                     Text("Search covers only the folders selected in the sidebar. To search everything, select **All SVGs**. Each result shows its path in the base folder.")
                 }
                 HelpSection("Selecting") {
-                    Text("Click an SVG to select it. ⌘-click adds or removes an SVG. ⇧-click selects every SVG between the last one you clicked and this one. Use the arrow keys to move the selection.")
+                    Text("Click an SVG to select it. ⌘-click adds or removes an SVG. ⇧-click selects every SVG between the last one you clicked and this one. Use the arrow keys to move the selection. ⌘↑ or ⌥↑ selects the first SVG, ⌘↓ or ⌥↓ the last, and Home and End scroll to the top or bottom.")
                     Text("The selection stays when you change folders or search, so you can collect SVGs from several places. The status bar shows how many SVGs are selected. When some of them are in other folders or hidden by a search, it also shows the total, as in “0 of 12 selected (3 in total)”. To clear the selection, choose **Edit › Deselect All**.")
                 }
                 HelpSection("Copying") {
@@ -39,6 +40,7 @@ struct HelpView: View {
                     Text("Tags come from each SVG's file name, title and folder. Related words are added too, so a search for “delete” also finds “trash”.")
                     Text("Tags are saved in **svg-tags.json** in your SVG folder, with one line per SVG. You can edit this file. New SVGs get tags the next time the folder is scanned, and your edits are kept.")
                     Text("To rebuild all tags, open **Settings** and click **Regenerate All Tags**. This also replaces any edits you made.")
+                    Text("If your SVG folder is in iCloud Drive, new SVGs that are only in iCloud are downloaded before they get tags. When many SVGs need to download, scanning can take a few minutes. The loading screen says so, or the status bar on a Reload.")
                 }
                 HelpSection("Keyboard Shortcuts") {
                     Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
@@ -63,6 +65,7 @@ struct HelpView: View {
         ("⌘O", "Open a folder"),
         ("⌘I", "Show or minimize the info tray"),
         ("⌥⌘U", "View the source of the selected SVGs"),
+        ("⌥⌘R", "Show the last selected SVG in the Finder"),
         ("⌘,", "Settings"),
         ("⌘1", "View as grid"),
         ("⌘2", "View as list"),
@@ -71,8 +74,12 @@ struct HelpView: View {
         ("⌘/", "Show or hide the status bar"),
         ("Esc", "Close the preview window"),
         ("← → ↑ ↓", "Move the selection"),
+        ("⌘↑ or ⌥↑", "Select the first SVG"),
+        ("⌘↓ or ⌥↓", "Select the last SVG"),
+        ("Home / End", "Scroll to the top or bottom"),
         ("⌘A", "Select all"),
         ("⇧⌘A", "Deselect all"),
+        ("⌥⌘F", "Go to the search field"),
         ("⌘C", "Copy SVG code for the web"),
         ("⌥⌘C", "Copy file contents as they are"),
         ("⌃⌘C", "Copy optimized SVG code"),

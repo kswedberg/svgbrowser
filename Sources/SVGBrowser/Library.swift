@@ -9,6 +9,8 @@ final class Library {
     /// Bumped after every load, so views can refresh values they derive from `sections`.
     private(set) var revision = 0
     private(set) var isLoading = false
+    /// How many SVGs the running scan waits for iCloud to download; 0 when none.
+    private(set) var downloadCount = 0
     private(set) var tagFileError: String?
 
     var baseURL: URL? {
@@ -19,6 +21,8 @@ final class Library {
     }
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// Identifies the newest scan, so a replaced scan's download count is ignored.
+    @ObservationIgnored private var loadID = 0
     private static let baseFolderKey = "baseFolder"
 
     init() {
@@ -40,9 +44,14 @@ final class Library {
             return
         }
         isLoading = true
+        downloadCount = 0
+        loadID += 1
+        let id = loadID
         loadTask = Task {
             let result = await Task.detached(priority: .userInitiated) {
-                SVGScanner.load(base: base, regenerateTags: regenerateTags)
+                SVGScanner.load(base: base, regenerateTags: regenerateTags) { count in
+                    Task { @MainActor in if self.loadID == id { self.downloadCount = count } }
+                }
             }.value
             guard !Task.isCancelled else { return }
             files = result.files
@@ -51,6 +60,7 @@ final class Library {
             revision += 1
             tagFileError = result.tagFileError
             isLoading = false
+            downloadCount = 0
         }
     }
 

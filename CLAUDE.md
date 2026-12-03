@@ -54,6 +54,16 @@ open "build/SVG Browser.app"
 
 Keep pure logic in the first three files with no SwiftUI, so it stays unit-testable. Scanning runs in `Task.detached`, and results are published on the main actor. A newer reload cancels an older one.
 
+- iCloud: when "Optimize Mac Storage" has offloaded SVGs, the scan asks iCloud to download every one that is not downloaded (`startDownloadingUbiquitousItem`) before tagging reads them.
+  - Offloaded files are found by their `SF_DATALESS` stat flag (`SVGScanner.isOffloaded`). Do not use `ubiquitousItemDownloadingStatusKey`: it made scanning 13,700 files take 25 s instead of 0.14 s.
+  - A full scan with all tags saved takes about 0.4 s. Tagging new SVGs takes about 1 ms each once they are downloaded. Loading folder by folder was considered and rejected, because scans are this fast.
+  - Reading such a file on its own waits about 0.6–0.8 s for its download. One at a time, newly added offloaded icon packs kept the app on "Scanning and tagging SVGs" for many minutes.
+  - Requested together, 769 files were downloaded in about 30 s.
+  - When tagging must wait for 100 or more downloads, the loading text (`StatusBar.loadingText`, unit-tested) changes from "Scanning and tagging SVGs…" to "Downloading N SVGs from iCloud. This can take a few minutes." The count comes from `Library.downloadCount`. Fewer than 100 take only a few seconds, so the message would just flash.
+  - The loading screen shows this text on the first scan. On a Reload, the icons stay on screen, so the status bar shows it instead.
+  - The count includes only offloaded SVGs that have no saved tags, because those are the ones the scan reads.
+  - `loadID` keeps a replaced scan from setting the count.
+
 ## Persisted state
 
 - UserDefaults keys:
@@ -134,7 +144,11 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - Menu items reach the selection through `@FocusedBinding(\.selection)`, set with `.focusedSceneValue(\.selection, $selection)`.
   - Never put closures (or structs holding closures) in focused or environment values. Closures never compare equal, so every reader, here the whole menu bar, re-evaluates on each update. This is Apple's SwiftUI guidance.
 - View › as Grid / as List is an inline `Picker` bound to `viewMode`, not toggles with closure bindings. It sits after the sidebar item, because an inline picker adds its own separators and would otherwise start the menu with one.
-- Shortcuts: ⌘1/⌘2 for grid/list, ⌘R for Reload, ⌘O for File › Open Folder….
+- Shortcuts: ⌘1/⌘2 for grid/list, ⌘R for Reload, ⌘O for File › Open Folder…, ⌥⌘R for File › Show in Finder (as Reveal in Finder in VS Code), ⌥⌘F for Edit › Search (as in Finder and Mail).
+- Edit › Search (⌥⌘F) focuses the search field through `.searchFocused`.
+  - The menu sets `searchRequest`, a plain `Bool` binding published with `focusedSceneValue`. `ContentView` sees the change, focuses the field and resets the flag. A focus binding built with closures would break the no-closures rule above.
+  - Verified in a test copy: the first responder moves from the content to the search field's editor.
+  - With `CommandGroup(after: .textEditing)` the item lands after Copy as Sprite, in its own section before AutoFill.
 - Reload is disabled while a scan runs. A second scan could read the tag file before the first one rewrites it, and then show stale tags. `SidebarCommands()` adds the sidebar toggle.
 - Edit › Copy and Select All are the standard responder-chain items. This keeps ⌘C/⌘A working in the search field.
 - Help › SVG Browser Help (⌘?) opens a SwiftUI `Window` scene with `HelpView`, which replaces the default "Help isn't available" item. An Apple Help Book (a separate bundle that needs a search index and registration) was avoided as too much setup.
@@ -143,7 +157,7 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 ### Preview window, info tray and View Source windows
 - **Preview:** double-click opens a single `Window("Preview")`, like Quick Look. Opening another SVG reuses the window.
   - `PreviewModel` is shared through the environment. It snapshots the shown SVGs in display order when the preview opens; ← → ↑ ↓ step through them and wrap around.
-  - The window reuses `EditCommandResponder`: Copy, the arrow keys, and Esc (`cancel`) to close. It also publishes `PreviewModel.selection` (a one-item set) as the focused `selection`. So ⌥⌘C, ⌃⌘C, ⇧⌘C, ⌘I and ⌥⌘U act on the SVG shown.
+  - The window reuses `EditCommandResponder`: Copy, the arrow keys, and Esc (`cancel`) to close. It also publishes `PreviewModel.selection` (a one-item set) as the focused `selection`. So ⌥⌘C, ⌃⌘C, ⇧⌘C, ⌘I, ⌥⌘U and ⌥⌘R act on the SVG shown.
   - ⌘W and the close button come with the window.
   - It draws the SVG at 1,024 pt (`SVGImageCache` `points:`), so it stays sharp.
 - **Double-click detection:**
@@ -168,6 +182,9 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - Under Reduce Motion it crossfades instead of sliding.
   - Line limits on Where (3) and Tags (4) keep the tray shorter than the sidebar. The full text is in the tooltip.
   - File facts are read in `.task(id: file)`, not during `body`. The id is the whole `SVGFile`: the same view shows another SVG when the selection changes, and two SVGs can share a modification date.
+- **Show in Finder (⌥⌘R):** File menu and context menu. It reveals one SVG, the last selected one, with `NSWorkspace.activateFileViewerSelecting`.
+  - It picks the SVG the same way as Get Info (`InfoTray.file(for:in:)`): the info tray's SVG when it is among the targets, else the first target in library order.
+  - It reveals one SVG, not the whole selection, because a selection can span many folders.
 - **View Source (⌥⌘U, as in Safari and Chrome):** File menu and context menu. It opens a `WindowGroup(id: "source", for: SVGFile.ID.self)` window per SVG, so asking again for the same SVG brings its window forward.
   - It opens at most 10 windows (`openSourceWindows`), so Select All then ⌥⌘U can't open thousands.
   - It shows the file exactly as it is (`Library.read`, the same text as Copy File Contents). It is read-only and not reformatted.
@@ -211,12 +228,28 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - Arrow keys move the selection (`GridNavigation`): left and right by one SVG, up and down by one row, crossing into the next or previous folder section.
   - The column count is worked out from the measured grid width, using the same cell width, spacing and inset as the `LazyVGrid`.
   - The selected SVG is scrolled into view.
+- Jump keys (both views, and the preview window for the first two):
+  - ⌘↑/⌥↑ select the first SVG, and ⌘↓/⌥↓ select the last one, as in Finder.
+  - Home/End scroll to the top or bottom without changing the selection.
+  - ⇧↑/⇧↓ stay the standard extend-the-selection keys. The user first asked for ⇧↑/⇧↓ as the jump keys, and chose these instead.
+- In the grid, `ResponderView` gets these from the standard key bindings: `moveToBeginningOfDocument:`/`moveToEndOfDocument:` (⌘), `moveToBeginningOfParagraph:`/`moveToEndOfParagraph:` (⌥) and `scrollToBeginningOfDocument:`/`scrollToEndOfDocument:` (Home/End).
+  - ⌥↑ also sends `moveBackward:` (and ⌥↓ `moveForward:`). Both are overridden to do nothing, so they don't beep.
+- Grid scrolling to the top or bottom uses `ScrollPosition.scrollTo(edge:)`.
+  - `proxy.scrollTo` cannot reach a cell of a nested lazy grid that is far off screen, and that includes `ScrollPosition.scrollTo(id:)` with `.scrollTargetLayout()`.
+  - A section's ID scrolls to its header.
+  - Verified in a test copy, two runs: End, ⌘↓ and ⌥↓ reach the bottom, and Home, ⌘↑ and ⌥↑ reach the top.
 - Read modifier keys from `NSApp.currentEvent?.modifierFlags`, not `NSEvent.modifierFlags`. That gives the keys pressed during that click, and it also works with test events.
 - `EditCommandResponder` is a hidden `NSView` behind the grid. A click makes it first responder, so Edit › Copy, Select All and the arrow keys reach the grid.
   - Why: SwiftUI `.focusable()` (even `interactions: .edit`) and `@FocusState` did not take focus on click.
 
 ### List
 - The list uses native `List(selection:)` and `.onCopyCommand`.
+- Jump keys in the list (verified in a test copy):
+  - ⌥↑/⌥↓ are the table's own. They select the first or last row and scroll all the way, and ⇧↓ extends from there.
+  - ⌘↑/⌘↓ and Home/End are `.onKeyPress` handlers that use `proxy.scrollTo`: the first section (so its header shows) or the last row.
+  - The table's own End stops short. It measures rows lazily, so the list grows after it scrolls. Its Home also stopped partway once End had run.
+  - Natively, ⌘↓ selected the first row.
+  - After ⌘↑/⌘↓, ⇧↑/⇧↓ need one plain arrow first, because the table only extends from selections it made itself.
 - Section headers have `.selectionDisabled()`. Without it, Select All also selects the header rows, which are tagged with the folder ID.
 
 ### Toolbar and layout
@@ -240,6 +273,8 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - It works like Finder's status bar: a thin bar at the bottom of the content, with the count centered and the size slider at the right end.
 - View › Hide Status Bar (⌘/) toggles it, and the choice is saved in `showStatusBar`. The window has no subtitle.
 - The text comes from `StatusBar.text`, which is unit-tested: "240 SVGs", "3 of 240 selected", or "… (5 in total)".
+  - While a Reload runs, it shows `StatusBar.loadingText` instead.
+  - The text is padded by the slider's width on both sides. It stays centered and never runs under the slider. A long message truncates, and its tooltip shows the full text.
   - "Of" counts the SVGs shown: the selected folders, or the search results.
   - `visibleIDs` is cached next to `sections`, so a selection click does not rebuild it.
 
@@ -254,6 +289,11 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - The cache key and `SVGThumbnail`'s input include the file's modification date, so a file edited on disk redraws after Reload.
   - Clearing the cache alone would not be enough: SwiftUI never redraws a view whose inputs are unchanged.
 - Each image is resized to 128 pt on its longest side, so SwiftUI scales down instead of up and the preview stays sharp.
+- Before drawing, `SVGText.spacingArcFlags` puts a space after every arc flag in `d` attributes (unit-tested).
+  - macOS's SVG renderer misreads some packed flags (`a3.42 3.42 0 001.946.806`), and browsers do not. On the author's icons, 17 Heroicons drew as scribbles, including badge-check, cake, link and wifi. Simple packed flags render correctly, and the exact trigger was not found.
+  - Spacing every flag fixed all 17 and changed no other render (pixel comparison across all test icons).
+  - Only previews use it. Copied code stays as it is in the file. A file the spacing leaves unchanged still loads with `NSImage(contentsOf:)`.
+- A preview that looks cut off is usually the file's fault: the paths draw past the viewBox, and browsers clip them the same way. One IcoMoon Font Awesome export rounded each glyph's width down (27 instead of 27.43).
 - Settings › Previews (`PreviewColors`) sets the tile behind every preview: grid, list, info tray and Preview window.
   - Automatic (the default) is white in Light Mode and #121212 in Dark Mode. Light and Dark always use one of them.
   - Checkerboard follows the appearance, in 8 pt squares (`PreviewTile`, a `Canvas`). It shows transparent areas.
@@ -278,7 +318,9 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 
 ## Known gaps
 
+- In the grid, an arrow key does not scroll to the new selection when the selection is far off screen, for example after Home/End or scrolling by hand. The selection still moves. Neither `proxy.scrollTo` nor `ScrollPosition.scrollTo(id:)` can reach unrealized cells in the nested lazy grids. A fix would scroll to an estimated offset first, then to the cell.
 - The app does not watch the folder for changes (use Reload).
+- Thumbnails read files on the main actor. A file offloaded to iCloud after the scan has requested its download blocks the UI for a moment while it downloads.
 - Sprites do not rewrite `#id` selectors inside `<style>`. The optimizer keeps all IDs when a `<style>` exists.
 - In list view, the console logs "Application performed a reentrant operation in its NSTableView delegate". It also appears without this app's list changes, and probably comes from SwiftUI's `List`. Apple says this warning will become an assert, which would crash the app.
 - The blur behind the pinned section headers was not visually verified.

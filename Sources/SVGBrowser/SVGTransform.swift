@@ -124,6 +124,51 @@ enum SVGText {
         let box = value("viewBox")?.split(whereSeparator: { $0 == " " || $0 == "," }) ?? []
         return box.count == 4 ? "\(box[2]) × \(box[3])" : nil
     }
+
+    /// Puts a space after each arc flag in `d` attributes ("a1 1 0 011-1" becomes "a1 1 0 0 1 1-1").
+    /// macOS's SVG renderer misreads some packed flags (Heroicons' badge-check and cake draw as
+    /// scribbles); browsers read them correctly. Only previews use this; copied code is unchanged.
+    static func spacingArcFlags(_ svg: String) -> String {
+        svg.replacing(#/(\sd\s*=\s*)("[^"]*"|'[^']*')/#) { match in
+            let value = match.output.2
+            guard value.contains(where: { $0 == "a" || $0 == "A" }) else { return match.output.0 }
+            return match.output.1 + spacingArcFlags(inPath: value)
+        }
+    }
+
+    /// Path data with a space after every arc flag; everything else is copied as it is.
+    static func spacingArcFlags(inPath path: Substring) -> String {
+        let bytes = Array(path.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count + 16)
+        var arc = false, argument = 0, i = 0
+        func isDigit(_ i: Int) -> Bool { i < bytes.count && bytes[i] >= 0x30 && bytes[i] <= 0x39 }
+        while i < bytes.count {
+            let c = bytes[i]
+            if (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7A {  // a command letter
+                arc = (c | 0x20) == 0x61
+                argument = 0
+                out.append(c); i += 1
+            } else if arc && (argument % 7 == 3 || argument % 7 == 4) && (c == 0x30 || c == 0x31) {
+                out += [c, 0x20]; i += 1; argument += 1   // a flag is always one digit
+            } else if isDigit(i) || c == 0x2E || c == 0x2D || c == 0x2B {
+                let start = i  // sign, digits, at most one ".", then an optional exponent
+                if c == 0x2D || c == 0x2B { i += 1 }
+                while isDigit(i) { i += 1 }
+                if i < bytes.count && bytes[i] == 0x2E { i += 1; while isDigit(i) { i += 1 } }
+                if i < bytes.count && (bytes[i] | 0x20) == 0x65 {
+                    i += 1
+                    if i < bytes.count && (bytes[i] == 0x2D || bytes[i] == 0x2B) { i += 1 }
+                    while isDigit(i) { i += 1 }
+                }
+                out += bytes[start..<i]
+                argument += 1
+            } else {
+                out.append(c); i += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
 }
 
 /// Combines SVGs into one hidden sprite of `<symbol>`s, used as `<svg><use href="#id"/></svg>`.
