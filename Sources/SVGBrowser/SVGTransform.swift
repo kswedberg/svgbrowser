@@ -34,8 +34,9 @@ enum SVGOptimizer {
     }
 
     static let editorPrefixes: Set<String> = ["inkscape", "sodipodi", "sketch", "serif", "rdf", "cc", "dc", "i", "x", "graph"]
+    /// Not `transform`: 3 decimals turn scale(0.0234375) into scale(.023), and the icon shrinks 2 %.
     private static let numericAttributes: Set<String> = [
-        "d", "points", "transform", "viewBox", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+        "d", "points", "viewBox", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
         "width", "height", "stroke-width", "offset", "opacity", "fill-opacity", "stroke-opacity",
     ]
 
@@ -107,6 +108,20 @@ enum SVGOptimizer {
 }
 
 enum SVGText {
+    /// The file's text: UTF-8, the encoding of a byte-order mark, or the 8-bit encoding its XML declaration
+    /// names (`encoding="ISO-8859-1"`). nil when unreadable. Used for copying, View Source, tags and Get Info.
+    static func read(_ url: URL) -> String? {
+        var encoding = String.Encoding.utf8
+        if let text = try? String(contentsOf: url, usedEncoding: &encoding) { return text }
+        guard let data = try? Data(contentsOf: url),
+              let name = String(decoding: data.prefix(200), as: UTF8.self)
+                  .firstMatch(of: #/^\s*<\?xml[^>]*?encoding\s*=\s*["']([\w.:-]+)["']/#)?.output.1
+        else { return nil }
+        let declared = CFStringConvertIANACharSetNameToEncoding(name as CFString)
+        guard declared != kCFStringEncodingInvalidId else { return nil }
+        return String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(declared)))
+    }
+
     /// Drops everything before the root `<svg` tag: XML declaration, comments, DOCTYPE.
     /// Returns the input unchanged when it has no `<svg` tag.
     /// shortcut: entities declared in an internal DOCTYPE (old Illustrator exports) would no longer resolve;

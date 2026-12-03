@@ -12,7 +12,7 @@ struct HelpView: View {
                 HelpSection("Browsing") {
                     Text("The sidebar shows **All SVGs** and each top-level subfolder, with counts. ⌘-click to add or remove folders, or ⇧-click to select a range of them. Choosing **All SVGs** clears the folder selection. The app remembers what you choose. SVGs are grouped by subfolder.")
                     Text("Choose **View › as Grid** or **View › as List**, or use the buttons in the toolbar. In the grid, each preview is above its name. In the list, it is to the left, and the tags are listed under the name.")
-                    Text("Double-click an SVG to open it in the preview window. The arrow keys step to the next or previous SVG, and the copy commands copy the SVG shown. To close the window, press ⌘W or Esc.")
+                    Text("Double-click an SVG, or select it and press Return, to open it in the preview window. The arrow keys step to the next or previous SVG, and the copy commands copy the SVG shown. To close the window, press ⌘W or Esc.")
                     Text("To see an SVG's size, dimensions, location, dates and tags, choose **File › Get Info** (⌘I). The info tray slides up at the bottom of the sidebar and shows the SVG you selected last. To minimize it, click its header or press ⌘I again.")
                     Text("To see an SVG's code exactly as it is in the file, select it and choose **File › View Source** (⌥⌘U). Each SVG opens in its own window, where you can select and copy any part of the code.")
                     Text("To find an SVG's file, choose **File › Show in Finder** (⌥⌘R). A Finder window opens with the SVG you selected last highlighted.")
@@ -25,7 +25,7 @@ struct HelpView: View {
                     Text("Search covers only the folders selected in the sidebar. To search everything, select **All SVGs**. Each result shows its path in the base folder.")
                 }
                 HelpSection("Selecting") {
-                    Text("Click an SVG to select it. ⌘-click adds or removes an SVG. ⇧-click selects every SVG between the last one you clicked and this one. Use the arrow keys to move the selection. ⌘↑ or ⌥↑ selects the first SVG, ⌘↓ or ⌥↓ the last, and Home and End scroll to the top or bottom.")
+                    Text("Click an SVG to select it. ⌘-click adds or removes an SVG. ⇧-click selects every SVG between the last one you clicked and this one. Use the arrow keys to move the selection, and hold ⇧ to extend it. ⌘↑ or ⌥↑ selects the first SVG, ⌘↓ or ⌥↓ the last, and Home and End scroll to the top or bottom.")
                     Text("The selection stays when you change folders or search, so you can collect SVGs from several places. The status bar shows how many SVGs are selected. When some of them are in other folders or hidden by a search, it also shows the total, as in “0 of 12 selected (3 in total)”. To clear the selection, choose **Edit › Deselect All**.")
                 }
                 HelpSection("Copying") {
@@ -39,7 +39,7 @@ struct HelpView: View {
                 HelpSection("Tags") {
                     Text("Tags come from each SVG's file name, title and folder. Related words are added too, so a search for “delete” also finds “trash”.")
                     Text("Tags are saved in **svg-tags.json** in your SVG folder, with one line per SVG. You can edit this file. New SVGs get tags the next time the folder is scanned, and your edits are kept.")
-                    Text("To rebuild all tags, open **Settings** and click **Regenerate All Tags**. This also replaces any edits you made.")
+                    Text("To rebuild all tags, open **Settings**, click **Regenerate All Tags…**, and confirm. This also replaces any edits you made.")
                     Text("If your SVG folder is in iCloud Drive, new SVGs that are only in iCloud are downloaded before they get tags. When many SVGs need to download, scanning can take a few minutes. The loading screen says so, or the status bar on a Reload.")
                 }
                 HelpSection("Keyboard Shortcuts") {
@@ -74,6 +74,8 @@ struct HelpView: View {
         ("⌘/", "Show or hide the status bar"),
         ("Esc", "Close the preview window"),
         ("← → ↑ ↓", "Move the selection"),
+        ("⇧ arrow keys", "Extend the selection"),
+        ("Return", "Open the preview window"),
         ("⌘↑ or ⌥↑", "Select the first SVG"),
         ("⌘↓ or ⌥↓", "Select the last SVG"),
         ("Home / End", "Scroll to the top or bottom"),

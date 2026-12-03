@@ -22,10 +22,10 @@ I built this app to replace [SVGSUS](https://github.com/department-stockholm/svg
 - The toolbar provides buttons for switching between grid and list views.
 - Search matches file names first and then tags. Each result shows its path relative to the base folder.
 - Right-click any SVG to copy it **for web** (starting at the `<svg>` tag), **as file contents**, **optimized**, or **as a sprite**. If the SVG is part of the selection, the menu acts on the whole selection.
-- ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection; ⌘↑/⌥↑ and ⌘↓/⌥↓ jump to the first or last SVG, and Home/End scroll to the top or bottom. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
+- ⌘-click to add or remove an SVG from the selection, or ⇧-click to select a range, in grid or list view. The arrow keys move the selection, ⇧ and an arrow key extends it; ⌘↑/⌥↑ and ⌘↓/⌥↓ jump to the first or last SVG, and Home/End scroll to the top or bottom. Then use **Copy as Sprite** (⇧⌘C) to get one hidden `<svg>` of `<symbol>`s. Each symbol ID comes from the file name, so you can use an icon with `<svg><use href="#trash"/></svg>`.
 - A Finder-style status bar at the bottom shows the SVG count ("240 SVGs" or "3 of 240 selected"). Its slider sets the preview size: 32–128 pt in the grid and 16–64 pt in the list. View › Hide Status Bar (⌘/) turns it off.
 - In list view, each SVG's tags are listed under its name, in smaller, lighter text.
-- Double-click an SVG to open it in the preview window (like Quick Look). The arrow keys step through the SVGs shown, every copy command, Get Info, View Source and Show in Finder act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
+- Double-click an SVG, or select it and press Return, to open it in the preview window (like Quick Look). With VoiceOver, use the Open Preview action. The arrow keys step through the SVGs shown, every copy command, Get Info, View Source and Show in Finder act on the SVG in the preview, and ⌘W, the close button or Esc closes it.
 - **File › Get Info** (⌘I) opens the info tray at the bottom of the sidebar. It shows the size, dimensions, location, dates and tags of the SVG you selected last. To minimize it, click its header or press ⌘I again. The app remembers whether it is open.
 - **File › View Source** (⌥⌘U) opens a window with the code of each selected SVG (up to 10), exactly as it is in the file. You can select and copy any part of it.
 - **File › Show in Finder** (⌥⌘R) opens a Finder window with the SVG you selected last highlighted.
@@ -65,7 +65,7 @@ The first scan writes `svg-tags.json` to the base folder, with one line per SVG.
 - a built-in table of icon synonyms ("gear" → "settings", "trash" → "delete")
 - related words from macOS's on-device word embedding
 
-You can edit the file by hand. Later scans only add tags for new SVGs. Entries for SVGs that are missing are kept, so renaming a folder, or an iCloud file that is not downloaded, never loses your edits. **Settings › Regenerate All Tags** rebuilds the whole file from the SVGs that exist and discards your edits. If the file cannot be read, the app reports it and does not overwrite it.
+You can edit the file by hand. Later scans only add tags for new SVGs. Entries for SVGs that are missing are kept, so renaming a folder, or an iCloud file that is not downloaded, never loses your edits. **Settings › Regenerate All Tags…** rebuilds the whole file from the SVGs that exist and discards your edits. It asks first. If the file cannot be read, the app reports it and does not overwrite it.
 
 If your SVG folder is in iCloud Drive and macOS has offloaded some of the SVGs, the scan downloads them before tagging them. When there are many, the app says how many SVGs are downloading, because this can take a few minutes. The message appears on the loading screen, or in the status bar on a Reload.
 
@@ -78,7 +78,7 @@ The optimizer does a conservative subset of what SVGO does. It removes:
 - IDs that nothing references, and empty groups
 - extra whitespace
 
-It also rounds numbers to 3 decimals. It is safe for path arc flags. Unparsable files are copied unchanged.
+It also rounds numbers to 3 decimals, except in transforms. It is safe for path arc flags. Unparsable files are copied unchanged.
 
 ## Development
 

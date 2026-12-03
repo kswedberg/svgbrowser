@@ -51,6 +51,9 @@ import Testing
         """
     #expect(SVGOptimizer.optimize(svg) == #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><path fill="url(#g)" d="M1.235 2L3 4"/></svg>"#)
     #expect(SVGOptimizer.optimize("not svg") == "not svg")
+    // Transforms keep every decimal: scale(.023) would shrink a 1024-unit icon from 24 to 23.55 px.
+    let scaled = #"<svg xmlns="http://www.w3.org/2000/svg"><path transform="scale(0.0234375)" d="M0 0h1024"/></svg>"#
+    #expect(SVGOptimizer.optimize(scaled).contains(#"transform="scale(0.0234375)""#))
 }
 
 @Test func spriteMovesRootAttributesAndPrefixesInternalIDs() {
@@ -93,6 +96,18 @@ import Testing
     #expect(move(.first, 1, 4) == [0, 0])     // ⌘↑/⌥↑
     #expect(move(.last, 0, 2) == [1, 6])      // ⌘↓/⌥↓
     #expect(move(.left, 0, 0) == [0, 0])
+}
+
+@Test func shiftArrowsGrowAndShrinkTheSelectionFromTheAnchor() {
+    let ids = Array("abcdefgh").map(String.init)
+    func extend(_ selection: Set<String>, lead: Int, to newLead: Int) -> [String] {
+        GridNavigation.extend(selection, ids: ids, anchor: 2, lead: lead, to: newLead).sorted()
+    }
+    #expect(extend(["c"], lead: 2, to: 3) == ["c", "d"])  // ⇧→ from the anchor
+    #expect(extend(["c", "d"], lead: 3, to: 6) == ["c", "d", "e", "f", "g"])  // ⇧↓ a row of 3
+    #expect(extend(["c", "d", "e", "f", "g"], lead: 6, to: 3) == ["c", "d"])  // ⇧↑ back shrinks
+    #expect(extend(["c", "d"], lead: 3, to: 1) == ["b", "c"])  // past the anchor
+    #expect(extend(["c", "h"], lead: 2, to: 3) == ["c", "d", "h"])  // a ⌘-clicked SVG stays
 }
 
 @Test func fromRootDropsPrologBeforeSVGTag() {
@@ -195,10 +210,50 @@ import Testing
     #expect(try String(contentsOf: tagFile, encoding: .utf8) == "{ broken")
     #expect(third.files.first?.tags.isEmpty == false)  // tags still generated for this session
 
+    // So is a tag file that cannot be read at all: no permission, or only in iCloud while offline.
+    let edited = #"{"arrow.svg": ["custom"]}"#
+    try edited.write(to: tagFile, atomically: true, encoding: .utf8)
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: tagFile.path)
+    let fourth = SVGScanner.load(base: base, regenerateTags: false)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tagFile.path)
+    #expect(fourth.tagFileError != nil)
+    #expect(try String(contentsOf: tagFile, encoding: .utf8) == edited)
+
     // Regenerate rebuilds the file from the files that exist.
     _ = SVGScanner.load(base: base, regenerateTags: true)
     let rebuilt = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: tagFile))
     #expect(Set(rebuilt.keys) == ["arrow.svg"])
+}
+
+@Test func cancelledScanSavesNoTags() async throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    try fm.createDirectory(at: base, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    try #"<svg xmlns="http://www.w3.org/2000/svg"/>"#.write(to: base.appending(path: "arrow.svg"), atomically: true, encoding: .utf8)
+    // A newer scan cancelled this one: it skips tagging, so it must not save the empty tags.
+    let result = await Task.detached {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return SVGScanner.load(base: base, regenerateTags: false)
+    }.value
+    #expect(result.files.count == 1)
+    #expect(!fm.fileExists(atPath: base.appending(path: SVGScanner.tagFileName).path))
+}
+
+@Test func readsTheEncodingAFileDeclares() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    func svg(_ encoding: String) -> String {
+        #"<?xml version="1.0" encoding="\#(encoding)"?><svg xmlns="http://www.w3.org/2000/svg"><title>Café</title></svg>"#
+    }
+    // UTF-16 has a byte-order mark; ISO-8859-1 is named only by the XML declaration.
+    for (name, encoding) in [("UTF-16", String.Encoding.utf16), ("ISO-8859-1", .isoLatin1)] {
+        let url = dir.appending(path: "\(name).svg")
+        try svg(name).data(using: encoding)!.write(to: url)
+        #expect(SVGText.read(url) == svg(name))
+    }
 }
 
 @MainActor @Test func previewStepsThroughShownSVGsAndWraps() {

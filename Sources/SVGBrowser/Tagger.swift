@@ -13,7 +13,7 @@ struct Tagger {
     private static let neighborDistance = 0.8
 
     mutating func tags(for file: SVGFile) -> [String] {
-        let content = try? String(contentsOf: file.url, encoding: .utf8)
+        let content = SVGText.read(file.url)
         let title = content?.firstMatch(of: #/<title[^>]*>([^<]*)</title>/#).map { String($0.output.1) }
         return tags(name: file.name, title: title, folder: file.folder)
     }

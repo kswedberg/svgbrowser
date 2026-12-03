@@ -53,6 +53,7 @@ open "build/SVG Browser.app"
 | `Icon/render-icon.swift` | Renders the SVG to an `.iconset`, which `build-app.sh` turns into `AppIcon.icns` |
 
 Keep pure logic in the first three files with no SwiftUI, so it stays unit-testable. Scanning runs in `Task.detached`, and results are published on the main actor. A newer reload cancels an older one.
+- The cancel is passed on to the detached scan with `withTaskCancellationHandler`, because a detached task is not cancelled with the task that awaits it. The cancelled scan stops tagging and saves no tags (a test covers this). Before, a replaced scan kept tagging, waiting on iCloud downloads, and wrote `svg-tags.json` into the folder the user had left.
 
 - iCloud: when "Optimize Mac Storage" has offloaded SVGs, the scan asks iCloud to download every one that is not downloaded (`startDownloadingUbiquitousItem`) before tagging reads them.
   - Offloaded files are found by their `SF_DATALESS` stat flag (`SVGScanner.isOffloaded`). Do not use `ubiquitousItemDownloadingStatusKey`: it made scanning 13,700 files take 25 s instead of 0.14 s.
@@ -78,8 +79,8 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - One line per SVG: `"relative/path.svg": ["tag", …]`. This keeps the file easy to read, hand-edit and diff.
   - Later scans generate tags only for SVGs missing from the file.
   - Entries for SVGs that were not found are kept. A renamed folder, or an iCloud file that is not downloaded, must not erase hand edits. A test covers this.
-  - "Regenerate All Tags" (Settings) rebuilds the file from the SVGs that exist and discards edits.
-  - If the file cannot be decoded, the app reports it and never overwrites it, because it may hold hand-edited tags.
+  - "Regenerate All Tags…" (Settings) rebuilds the file from the SVGs that exist and discards edits. It asks first, because it cannot be undone.
+  - If the file cannot be read or decoded, the app reports it and never overwrites it, because it may hold hand-edited tags. Reading fails without permission, or offline for a file that is only in iCloud. Before, a read failure was treated as a missing file, and the scan replaced it. A test covers both.
 
 ## Decisions
 
@@ -108,7 +109,7 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - drop comments, processing instructions, `<metadata>`, and editor-namespace elements and attributes
   - drop unreferenced IDs, empty `g`/`defs`, and whitespace-only text
   - remove the root `version`/`x=0`/`y=0`
-  - round numeric attributes to 3 decimals
+  - round numeric attributes to 3 decimals, except `transform`: `scale(0.0234375)` became `scale(.023)` and shrank an icon by 2 %. SVGO keeps 5 decimals in transforms for the same reason.
 - Unparsable input is returned unchanged.
 - Number rounding must not break path arc flags:
   - A number directly after a digit or `.` is never touched, because `01.665` is flags `0`, `1` and then `1.665`.
@@ -162,6 +163,9 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - It draws the SVG at 1,024 pt (`SVGImageCache` `points:`), so it stays sharp.
 - **Double-click detection:**
   - In the grid, `click` checks `NSApp.currentEvent?.clickCount == 2`. A separate count-2 tap gesture would delay single clicks.
+  - It reads the click count and modifier keys only from a mouse event. `clickCount` throws on any other event.
+  - Grid cells have `.accessibilityAction`, which calls `click`. The tap gesture alone gave the button no press action, so VoiceOver could not select an SVG.
+  - VoiceOver's press comes with whatever event came last, often a key press, so it acts as a plain click. Verified in a test copy: without the mouse-event check, a press after a key press crashed the app. With it, the press selects the SVG, and ⌘-click and double-click still work.
   - The list uses `.contextMenu(forSelectionType:primaryAction:)`. The table's own menu targets the clicked row, or the selection when that row is in it, and `primaryAction` handles double-click and Return.
 - **Get Info (⌘I): the info tray**, not a window. It replaced the earlier one-window-per-SVG Get Info.
   - It sits at the bottom of the sidebar and shows one SVG: the last selected one. With the tray open, it slides up over the folder list. Minimized, only its header shows.
@@ -187,7 +191,7 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - It reveals one SVG, not the whole selection, because a selection can span many folders.
 - **View Source (⌥⌘U, as in Safari and Chrome):** File menu and context menu. It opens a `WindowGroup(id: "source", for: SVGFile.ID.self)` window per SVG, so asking again for the same SVG brings its window forward.
   - It opens at most 10 windows (`openSourceWindows`), so Select All then ⌥⌘U can't open thousands.
-  - It shows the file exactly as it is (`Library.read`, the same text as Copy File Contents). It is read-only and not reformatted.
+  - It shows the file exactly as it is (`SVGText.read`, the same text as Copy File Contents). It is read-only and not reformatted.
   - The text is a read-only `NSTextView`, not SwiftUI `Text`, which lays out the whole string at once and is slow on large files. Edit › Copy and Select All reach it through the responder chain.
   - It uses TextKit 1 (`usingTextLayoutManager: false`) with noncontiguous layout. A minified SVG is one paragraph, and TextKit 2 lays out whole paragraphs. On a 1.3 MB one-line file, TextKit 2 took 0.2–0.6 s for each scroll, selection or redraw, and stalled the app for about 17 s when other windows opened. TextKit 1 is instant after the first layout.
 - In list view, the tags line is `.caption` and `.tertiary`, quieter than the name.
@@ -226,6 +230,13 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - Each section has its own `LazyVGrid` inside a `LazyVStack` with pinned headers. This lets the headers span the full width, flush against the sidebar. Do not go back to one grid with outer padding.
 - Click selects, ⌘-click toggles, and ⇧-click adds the range from the anchor (the last plain-clicked or ⌘-clicked SVG).
 - Arrow keys move the selection (`GridNavigation`): left and right by one SVG, up and down by one row, crossing into the next or previous folder section.
+- ⇧-arrow keys extend the selection, as ⇧↑/⇧↓ do in the list (verified in a test copy).
+  - The grid keeps a `lead`: where ⇧-arrows or ⇧-click last extended the selection to. ⇧-arrows move the lead and select the range from the anchor to it, in display order. So ⇧↓ adds a whole row, and moving back toward the anchor shrinks the selection.
+  - `GridNavigation.extend` (pure, unit-tested) replaces the old anchor-to-lead range with the new one. SVGs selected outside it by ⌘-click stay selected.
+  - Plain arrow keys move on from the lead, as in a table. A click or a plain arrow key clears the lead.
+  - `ResponderView` gets them as `moveLeftAndModifySelection:` and the like (`extend`).
+- Return (`insertNewline:`, `open`) opens the preview of the first selected SVG in display order, as in the list.
+- VoiceOver: each cell has a press action (select, through `click`) and an "Open Preview" action, so VoiceOver can do what a click and a double-click do. Verified in a test copy.
   - The column count is worked out from the measured grid width, using the same cell width, spacing and inset as the `LazyVGrid`.
   - The selected SVG is scrolled into view.
 - Jump keys (both views, and the preview window for the first two):
@@ -293,8 +304,10 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
   - macOS's SVG renderer misreads some packed flags (`a3.42 3.42 0 001.946.806`), and browsers do not. On the author's icons, 17 Heroicons drew as scribbles, including badge-check, cake, link and wifi. Simple packed flags render correctly, and the exact trigger was not found.
   - Spacing every flag fixed all 17 and changed no other render (pixel comparison across all test icons).
   - Only previews use it. Copied code stays as it is in the file. A file the spacing leaves unchanged still loads with `NSImage(contentsOf:)`.
+  - Previews read files as UTF-8 only. The spaced text goes to the renderer as UTF-8, and a UTF-16 file's XML declaration would then name the wrong encoding, so it would not draw.
+- Everything else reads files with `SVGText.read` (unit-tested): copying, View Source, tagging and Get Info. It handles UTF-8, a byte-order mark's encoding, or an 8-bit encoding named in the XML declaration (`encoding="ISO-8859-1"`). `String(contentsOf:usedEncoding:)` alone fails on those, so copying such a file beeped.
 - A preview that looks cut off is usually the file's fault: the paths draw past the viewBox, and browsers clip them the same way. One IcoMoon Font Awesome export rounded each glyph's width down (27 instead of 27.43).
-- Settings › Previews (`PreviewColors`) sets the tile behind every preview: grid, list, info tray and Preview window.
+- Settings › Previews (`PreviewColors`) sets the tile behind every preview: grid, list, info tray and Preview window. `TiledSVG` draws an SVG on its tile for all of them.
   - Automatic (the default) is white in Light Mode and #121212 in Dark Mode. Light and Dark always use one of them.
   - Checkerboard follows the appearance, in 8 pt squares (`PreviewTile`, a `Canvas`). It shows transparent areas.
 - On the dark tile, near-black one-color SVGs are drawn in white. `SVGImageCache` marks them as template images, and the views draw templates with `.foregroundStyle(.white)`.
@@ -322,7 +335,11 @@ Keep pure logic in the first three files with no SwiftUI, so it stays unit-testa
 - The app does not watch the folder for changes (use Reload).
 - Thumbnails read files on the main actor. A file offloaded to iCloud after the scan has requested its download blocks the UI for a moment while it downloads.
 - Sprites do not rewrite `#id` selectors inside `<style>`. The optimizer keeps all IDs when a `<style>` exists.
-- In list view, the console logs "Application performed a reentrant operation in its NSTableView delegate". It also appears without this app's list changes, and probably comes from SwiftUI's `List`. Apple says this warning will become an assert, which would crash the app.
+- In list view, the console logs "Application performed a reentrant operation in its NSTableView delegate. This warning will become an assert in the future." It is a bug in SwiftUI's `List`, not in this app. Decided: keep `List` and report it to Apple.
+  - It appears once, when the list first shows rows. The backtrace has no app code: `OutlineListCoordinator.diffRows` → `NSTableView endUpdates` → `NSTableRowHeightData _cacheRowSpansInRange:heightProvider:` → `_adjustRowSpansStartingAtRow:` → `_updateTableViewSize` → `_cacheRowSpansInRange:` again.
+  - A 20-line app with only a `List` of 400 `Text` rows logs it too, in every list style. Lists that fit their view don't (the sidebar).
+  - Matching the estimated row height (`defaultMinListRowHeight`) or dropping the section headers did not help.
+  - A one-column SwiftUI `Table` does not log it, with sections and tall rows. That is the workaround if a macOS release turns the warning into an assert. If that happened without a fix, every SwiftUI app with a long `List` would crash, so Apple has to fix `List` first.
 - The blur behind the pinned section headers was not visually verified.
 - The `.hard` scroll edge effect under the info tray was not visually verified. `cacheDisplay` snapshots draw the tray's text but not the glass sidebar's rows or the edge effect. The test hook confirmed the list's bottom inset (30 pt minimized, about 244 pt open) and that the last folder scrolls fully above the tray.
 

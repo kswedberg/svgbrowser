@@ -81,25 +81,14 @@ struct PreviewWindow: View {
 
 private struct LargePreview: View {
     let file: SVGFile
-    @AppStorage("previewColors") private var colors = PreviewColors.automatic
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let dark = colors.isDark(in: colorScheme)
-        Group {
-            if let image = SVGImageCache.image(for: file.url, modified: file.modified, points: 1024, onDark: dark) {
-                Image(nsImage: image).renderingMode(image.isTemplate ? .template : .original)
-                    .resizable().interpolation(.high).scaledToFit().foregroundStyle(.white)
-            } else {
-                Image(systemName: "questionmark.square.dashed").font(.largeTitle).foregroundStyle(.secondary)
-            }
-        }
-        .padding(32)
-        .background { PreviewTile(colors: colors, dark: dark).clipShape(.rect(cornerRadius: 12)) }
-        .padding(24)
-        .contextMenu { CopyMenu(targets: [file.id]) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(file.name)
+        TiledSVG(url: file.url, modified: file.modified, points: 1024, padding: 32, cornerRadius: 12)
+            .font(.largeTitle)  // for the placeholder when the SVG can't be drawn
+            .padding(24)
+            .contextMenu { CopyMenu(targets: [file.id]) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(file.name)
     }
 }
 
@@ -143,7 +132,7 @@ private struct SourceContent: View {
         .frame(minWidth: 320, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
         // Reads the file off the main body pass; again when the file changes on disk.
         .task(id: file.modified) {
-            source = Library.read(file)
+            source = SVGText.read(file.url)
             unreadable = source == nil
         }
     }
@@ -342,6 +331,6 @@ struct SVGInfo {
         size = bytes < 1000 ? short : "\(short) (\(bytes.formatted()) bytes)"
         created = values?.creationDate
         modified = values?.contentModificationDate
-        dimensions = (try? String(contentsOf: url, encoding: .utf8)).flatMap(SVGText.dimensions)
+        dimensions = SVGText.read(url).flatMap(SVGText.dimensions)
     }
 }

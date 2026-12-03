@@ -41,4 +41,12 @@ enum GridNavigation {
         }
         return (s, i)
     }
+
+    /// ⇧-arrow keys: `selection` with the range from `anchor` to `lead` replaced by the range from `anchor`
+    /// to `newLead` (indices into `ids`, the display order), so moving back toward the anchor shrinks it,
+    /// as in a list. SVGs selected outside the old range, by ⌘-click, stay selected.
+    static func extend<ID: Hashable>(_ selection: Set<ID>, ids: [ID], anchor: Int, lead: Int, to newLead: Int) -> Set<ID> {
+        func range(to end: Int) -> ArraySlice<ID> { ids[min(anchor, end)...max(anchor, end)] }
+        return selection.subtracting(range(to: lead)).union(range(to: newLead))
+    }
 }

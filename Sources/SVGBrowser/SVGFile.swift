@@ -65,11 +65,12 @@ enum SVGScanner {
         let tagURL = base.appendingPathComponent(tagFileName)
         var stored: [String: [String]] = [:]
         var tagError: String?
-        if !regenerateTags, let data = try? Data(contentsOf: tagURL) {
+        if !regenerateTags, FileManager.default.fileExists(atPath: tagURL.path) {
             do {
-                stored = try JSONDecoder().decode([String: [String]].self, from: data)
+                stored = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: tagURL))
             } catch {
-                // Never overwrite a data file we failed to read: it may hold hand-edited tags.
+                // Never overwrite a data file we failed to read or decode: it may hold hand-edited tags.
+                // Reading fails without permission, or offline for a file that is only in iCloud.
                 return Result(
                     files: tagged(files, stored: [:], offloaded: offloaded, downloading: downloading),
                     tagFileError: "Could not read \(tagFileName): \(error.localizedDescription) Fix or delete the file. It was not overwritten.")
@@ -77,6 +78,8 @@ enum SVGScanner {
         }
 
         files = tagged(files, stored: stored, offloaded: offloaded, downloading: downloading)
+        // A newer scan replaced this one: its tagging stopped early, so its tags must not be saved.
+        guard !Task.isCancelled else { return Result(files: files, tagFileError: nil) }
         var current = stored
         for file in files where stored[file.id] == nil { current[file.id] = file.tags }
         if current != stored {
@@ -112,7 +115,8 @@ enum SVGScanner {
         var tagger = Tagger()
         return files.map { file in
             var file = file
-            file.tags = stored[file.id] ?? tagger.tags(for: file)
+            // Once cancelled, skip tagging: each read can wait on an iCloud download.
+            file.tags = stored[file.id] ?? (Task.isCancelled ? [] : tagger.tags(for: file))
             return file
         }
     }

@@ -48,11 +48,14 @@ final class Library {
         loadID += 1
         let id = loadID
         loadTask = Task {
-            let result = await Task.detached(priority: .userInitiated) {
+            let scan = Task.detached(priority: .userInitiated) {
                 SVGScanner.load(base: base, regenerateTags: regenerateTags) { count in
                     Task { @MainActor in if self.loadID == id { self.downloadCount = count } }
                 }
-            }.value
+            }
+            // A detached task is not cancelled with this one; pass the cancel on, so a replaced scan
+            // stops tagging and saves no tags.
+            let result = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
             guard !Task.isCancelled else { return }
             files = result.files
             sections = SVGScanner.sections(result.files, rootTitle: base.lastPathComponent)
@@ -84,7 +87,7 @@ final class Library {
 
     /// Code of the given SVGs in library order, one per line when several.
     func code(for ids: Set<SVGFile.ID>, format: CodeFormat) -> String? {
-        let svgs = files.filter { ids.contains($0.id) }.compactMap(Self.read)
+        let svgs = files.filter { ids.contains($0.id) }.compactMap { SVGText.read($0.url) }
         guard !svgs.isEmpty else { return nil }
         let code = switch format {
         case .web: svgs.map(SVGText.fromRoot)
@@ -108,16 +111,10 @@ final class Library {
 
     func copySprite(_ ids: Set<SVGFile.ID>) {
         let items = files.filter { ids.contains($0.id) }.compactMap { file in
-            Self.read(file).map { (name: file.name, svg: SVGOptimizer.optimize($0)) }
+            SVGText.read(file.url).map { (name: file.name, svg: SVGOptimizer.optimize($0)) }
         }
         guard !items.isEmpty else { return NSSound.beep() }
         Self.setPasteboard(SVGSprite.build(items))
-    }
-
-    /// The file's text, in whatever encoding it declares (UTF-8 when none). Also used by View Source.
-    static func read(_ file: SVGFile) -> String? {
-        var encoding = String.Encoding.utf8
-        return try? String(contentsOf: file.url, usedEncoding: &encoding)
     }
 
     private static func setPasteboard(_ string: String) {

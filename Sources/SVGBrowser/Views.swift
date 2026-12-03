@@ -536,8 +536,10 @@ struct SVGGridView: View {
     let previewSize: CGFloat
     let takesFocus: Bool
     @State private var focusRequest = 0
-    /// Last clicked or arrow-key-selected SVG; ⇧-click selects from here, arrow keys move from here.
+    /// Last clicked or arrow-key-selected SVG; ⇧-click and ⇧-arrows select from here, arrow keys move from here.
     @State private var anchor: SVGFile.ID?
+    /// Where ⇧-arrows or ⇧-click last extended the selection to; arrow keys then move on from here.
+    @State private var lead: SVGFile.ID?
     @State private var contentWidth: CGFloat = 0
     /// Home/End and the first/last SVG scroll to an edge: `proxy.scrollTo` cannot reach a cell of a
     /// nested lazy grid that is far from the screen.
@@ -590,30 +592,57 @@ struct SVGGridView: View {
                     default: proxy.scrollTo(id)
                     }
                 },
-                scroll: { scrollPosition.scrollTo(edge: $0 == .top ? .top : .bottom) }))
+                extend: { if let id = move($0, extending: true) { proxy.scrollTo(id) } },
+                scroll: { scrollPosition.scrollTo(edge: $0 == .top ? .top : .bottom) },
+                open: selection.isEmpty ? nil : openSelection))
         }
     }
 
-    /// Arrow keys move the selection from the anchor; with no anchor they select the first SVG.
-    /// Returns the newly selected SVG, so the caller can scroll to it.
-    private func move(_ direction: MoveDirection) -> SVGFile.ID? {
+    /// Arrow keys move the selection from the lead (where ⇧ last extended it to) or else the anchor; with
+    /// neither they select the first SVG. With `extending` (⇧), the selection grows or shrinks from the anchor.
+    /// Returns the SVG moved to, so the caller can scroll to it.
+    private func move(_ direction: MoveDirection, extending: Bool = false) -> SVGFile.ID? {
         guard let first = sections.first?.files.first else { return nil }
-        var start = (section: 0, index: 0)
-        if let anchor, let s = sections.firstIndex(where: { $0.files.contains { $0.id == anchor } }),
-           let i = sections[s].files.firstIndex(where: { $0.id == anchor }) {
-            start = (s, i)
-        } else if direction != .last {
+        guard let start = position(of: lead) ?? position(of: anchor) ?? (direction == .last ? (0, 0) : nil) else {
             return select(first.id)
         }
         let target = GridNavigation.move(
             direction, from: start, counts: sections.map(\.files.count), columns: columns)
-        return select(sections[target.section].files[target.index].id)
+        let id = sections[target.section].files[target.index].id
+        let ids = sections.flatMap { $0.files.map(\.id) }
+        guard extending, let anchor, let from = ids.firstIndex(of: anchor), let to = ids.firstIndex(of: id) else {
+            return select(id)
+        }
+        let lead = lead.flatMap { ids.firstIndex(of: $0) } ?? from
+        selection = GridNavigation.extend(selection, ids: ids, anchor: from, lead: lead, to: to)
+        self.lead = id
+        return id
+    }
+
+    /// (section, index) of an SVG shown in the grid.
+    private func position(of id: SVGFile.ID?) -> (section: Int, index: Int)? {
+        guard let id, let s = sections.firstIndex(where: { $0.files.contains { $0.id == id } }),
+              let i = sections[s].files.firstIndex(where: { $0.id == id }) else { return nil }
+        return (s, i)
     }
 
     private func select(_ id: SVGFile.ID) -> SVGFile.ID {
         selection = [id]
         anchor = id
+        lead = nil
         return id
+    }
+
+    /// Double-click, Return, or VoiceOver's Open Preview action.
+    private func openPreview(_ id: SVGFile.ID) {
+        preview.show(id, in: sections)
+        openWindow(id: "preview")
+    }
+
+    /// Return: the preview of the first selected SVG, as in the list.
+    private func openSelection() {
+        guard let id = sections.lazy.flatMap(\.files).first(where: { selection.contains($0.id) })?.id else { return }
+        openPreview(id)
     }
 
     private var copyAction: (@MainActor () -> Void)? {
@@ -625,21 +654,26 @@ struct SVGGridView: View {
     /// Click selects, ⌘-click toggles, ⇧-click adds the range from the anchor (like Finder's list view).
     private func click(_ file: SVGFile) {
         focusRequest += 1
-        let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-        if NSApp.currentEvent?.clickCount == 2, flags.isDisjoint(with: [.command, .shift]) {
-            preview.show(file.id, in: sections)
-            openWindow(id: "preview")
+        // Click count and modifier keys come only from a mouse event: reading `clickCount` from another event
+        // throws. VoiceOver's press arrives with whatever event came last, often a key press: a plain click.
+        let event = NSApp.currentEvent.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil }
+        let flags = event?.modifierFlags ?? []
+        if event?.clickCount == 2, flags.isDisjoint(with: [.command, .shift]) {
+            openPreview(file.id)
             return
         }
         let ids = sections.flatMap { $0.files.map(\.id) }
         if flags.contains(.shift), let anchor, let from = ids.firstIndex(of: anchor), let to = ids.firstIndex(of: file.id) {
             selection.formUnion(ids[min(from, to)...max(from, to)])
+            lead = file.id  // ⇧-arrows go on from here
         } else if flags.contains(.command) {
             if selection.contains(file.id) { selection.remove(file.id) } else { selection.insert(file.id) }
             anchor = file.id
+            lead = nil
         } else {
             selection = [file.id]
             anchor = file.id
+            lead = nil
         }
     }
 
@@ -675,6 +709,10 @@ struct SVGGridView: View {
         .contextMenu { CopyMenu(targets: selection.contains(file.id) ? selection : [file.id]) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        // VoiceOver's press (VO-Space); the tap gesture alone gives the button no press action.
+        .accessibilityAction { click(file) }
+        // Double-click's job, which VoiceOver can't do (VO-⌘-Space lists actions).
+        .accessibilityAction(named: "Open Preview") { openPreview(file.id) }
     }
 }
 
@@ -691,10 +729,14 @@ struct EditCommandResponder: NSViewRepresentable {
     /// nil disables Edit › Select All.
     let selectAll: (@MainActor () -> Void)?
     let move: @MainActor (MoveDirection) -> Void
+    /// ⇧-arrow keys: extend the selection; the default ignores them.
+    var extend: @MainActor (MoveDirection) -> Void = { _ in }
     /// Home and End: scroll to the top or bottom without changing the selection.
     var scroll: @MainActor (VerticalEdge) -> Void = { _ in }
     /// Esc; nil leaves it to the rest of the responder chain.
     var cancel: (@MainActor () -> Void)? = nil
+    /// Return and Enter; nil leaves them to the rest of the responder chain.
+    var open: (@MainActor () -> Void)? = nil
 
     final class ResponderView: NSView, NSMenuItemValidation {
         var copyAction: (@MainActor () -> Void)?
@@ -702,6 +744,8 @@ struct EditCommandResponder: NSViewRepresentable {
         var moveAction: (@MainActor (MoveDirection) -> Void)?
         var scrollAction: (@MainActor (VerticalEdge) -> Void)?
         var cancelAction: (@MainActor () -> Void)?
+        var extendAction: (@MainActor (MoveDirection) -> Void)?
+        var openAction: (@MainActor () -> Void)?
         var focusRequest = 0
         var takesFocusInWindow = false
 
@@ -735,6 +779,14 @@ struct EditCommandResponder: NSViewRepresentable {
         override func moveForward(_ sender: Any?) {}
         override func scrollToBeginningOfDocument(_ sender: Any?) { scrollAction?(.top) }
         override func scrollToEndOfDocument(_ sender: Any?) { scrollAction?(.bottom) }
+        // ⇧-arrow keys (standard key bindings).
+        override func moveLeftAndModifySelection(_ sender: Any?) { extendAction?(.left) }
+        override func moveRightAndModifySelection(_ sender: Any?) { extendAction?(.right) }
+        override func moveUpAndModifySelection(_ sender: Any?) { extendAction?(.up) }
+        override func moveDownAndModifySelection(_ sender: Any?) { extendAction?(.down) }
+        override func insertNewline(_ sender: Any?) {
+            if let openAction { openAction() } else { super.insertNewline(sender) }
+        }
         // keyDown routes Tab here too; pass focus on like any other control.
         override func insertTab(_ sender: Any?) { window?.selectNextKeyView(self) }
         override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(self) }
@@ -763,6 +815,8 @@ struct EditCommandResponder: NSViewRepresentable {
         view.moveAction = move
         view.scrollAction = scroll
         view.cancelAction = cancel
+        view.extendAction = extend
+        view.openAction = open
         if view.focusRequest != focusRequest {
             view.focusRequest = focusRequest
             view.window?.makeFirstResponder(view)
@@ -796,17 +850,36 @@ struct SVGThumbnail: View {
     let modified: Date?
     let size: CGFloat
 
-    @AppStorage("previewColors") private var colors = PreviewColors.automatic
-    @Environment(\.colorScheme) private var colorScheme
-
     static func padding(_ size: CGFloat) -> CGFloat { size / 6 }
     /// Full tile width: the preview plus padding on both sides.
     static func tileSize(_ size: CGFloat) -> CGFloat { size + 2 * padding(size) }
 
     var body: some View {
+        TiledSVG(url: url, modified: modified, size: size, padding: Self.padding(size), cornerRadius: 6)
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+            .accessibilityHidden(true)
+    }
+}
+
+/// An SVG on its preview tile, in the Settings › Previews colors: thumbnails, the info tray and the
+/// Preview window. On a dark tile, near-black one-color SVGs are drawn in white.
+struct TiledSVG: View {
+    let url: URL
+    let modified: Date?
+    /// The size the image is rendered at (its longest side); SwiftUI then only scales it down.
+    var points: CGFloat = 128
+    /// A fixed preview size; nil fills the space offered.
+    var size: CGFloat?
+    let padding: CGFloat
+    let cornerRadius: CGFloat
+
+    @AppStorage("previewColors") private var colors = PreviewColors.automatic
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
         let dark = colors.isDark(in: colorScheme)
         Group {
-            if let image = SVGImageCache.image(for: url, modified: modified, onDark: dark) {
+            if let image = SVGImageCache.image(for: url, modified: modified, points: points, onDark: dark) {
                 Image(nsImage: image).renderingMode(image.isTemplate ? .template : .original)
                     .resizable().interpolation(.high).scaledToFit().foregroundStyle(.white)
             } else {
@@ -814,10 +887,8 @@ struct SVGThumbnail: View {
             }
         }
         .frame(width: size, height: size)
-        .padding(Self.padding(size))
-        .background { PreviewTile(colors: colors, dark: dark).clipShape(.rect(cornerRadius: 6)) }
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
-        .accessibilityHidden(true)
+        .padding(padding)
+        .background { PreviewTile(colors: colors, dark: dark).clipShape(.rect(cornerRadius: cornerRadius)) }
     }
 }
 
@@ -871,6 +942,8 @@ enum SVGImageCache {
         let key = "\(url.path)\n\(modified?.timeIntervalSinceReferenceDate ?? 0)\n\(points)\n\(onDark)" as NSString
         if let image = cache.object(forKey: key) { return image }
         // Packed arc flags confuse the renderer; a file the spacing leaves unchanged loads from its URL as before.
+        // UTF-8 only, not `SVGText.read`: the spaced text goes to the renderer as UTF-8, and a UTF-16 file's
+        // XML declaration would then name the wrong encoding, so it would not draw at all.
         let text = try? String(contentsOf: url, encoding: .utf8)
         let spaced = text.map(SVGText.spacingArcFlags)
         let loaded = spaced != text ? spaced.flatMap { NSImage(data: Data($0.utf8)) } : NSImage(contentsOf: url)
@@ -917,6 +990,7 @@ extension SVGFile {
 struct SettingsView: View {
     @Environment(Library.self) private var library
     @AppStorage("previewColors") private var previewColors = PreviewColors.automatic
+    @State private var confirmRegenerate = false
 
     var body: some View {
         Form {
@@ -950,9 +1024,15 @@ struct SettingsView: View {
                     Text("Stored in \(SVGScanner.tagFileName) in the SVG folder. Edit that file to change tags; new SVGs get tags on reload.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Regenerate All Tags") { library.reload(regenerateTags: true) }
+                    Button("Regenerate All Tags…") { confirmRegenerate = true }
                         .disabled(library.baseURL == nil || library.isLoading)
                         .help("Replaces every tag, including your edits")
+                        // It can't be undone, so it asks first.
+                        .confirmationDialog("Regenerate all tags?", isPresented: $confirmRegenerate) {
+                            Button("Regenerate", role: .destructive) { library.reload(regenerateTags: true) }
+                        } message: {
+                            Text("Every SVG will get new tags, and your edits to \(SVGScanner.tagFileName) will be replaced. This action can't be undone.")
+                        }
                     if let error = library.tagFileError {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
